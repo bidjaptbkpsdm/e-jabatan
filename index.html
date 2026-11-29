@@ -1,0 +1,331 @@
+<!DOCTYPE html>
+<html lang="id" data-theme="light">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#143326">
+<meta name="description" content="Sistem Peta Jabatan dan Proyeksi Kepegawaian ASN">
+<link rel="manifest" href="./manifest.json">
+<link rel="icon" type="image/png" href="./icons/favicon.png">
+<link rel="apple-touch-icon" href="./icons/apple-touch-icon.png">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="E-JABATAN">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="preconnect" href="https://script.google.com">
+<title>E-JABATAN</title>
+<link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:opsz,wght,FILL,GRAD@20..48,100..700,0..1,-50..200" rel="stylesheet">
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400..800&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="./css/style.css">
+</head>
+<body>
+
+  <!-- ======================= LOADING OVERLAY ======================= -->
+  <div id="loadingOverlay" class="loading-overlay hidden">
+    <div class="spinner"></div>
+  </div>
+
+  <!-- ======================= TOAST CONTAINER ======================= -->
+  <div id="toastContainer" class="toast-container"></div>
+
+  <!-- ======================= APP ROOT ======================= -->
+  <div id="appRoot" class="app-root hidden">
+    <div class="sidebar-backdrop" id="sidebarBackdrop" onclick="closeSidebarMobile()"></div>
+
+    <aside class="sidebar" id="sidebar">
+      <div class="sidebar-top">
+        <div class="brand">
+          <span class="material-symbols-outlined brand-icon">account_balance</span>
+          <div class="brand-text">
+            <span class="brand-name" id="brandName">E-JABATAN</span>
+            <span class="brand-sub" id="brandSub">Provinsi / Pemda</span>
+          </div>
+        </div>
+        <p class="menu-label">Menu Utama</p>
+        <nav class="sidebar-nav">
+          <button type="button" class="nav-link active" data-page="dashboard" onclick="navigateTo('dashboard')">
+            <span class="material-symbols-outlined">dashboard</span><span>Dashboard</span>
+          </button>
+          <button type="button" class="nav-link" data-page="peta-jabatan" onclick="navigateTo('peta-jabatan')">
+            <span class="material-symbols-outlined">account_tree</span><span>Peta Jabatan</span>
+          </button>
+          <button type="button" class="nav-link" data-page="data-asn" onclick="navigateTo('data-asn')">
+            <span class="material-symbols-outlined">badge</span><span>Data ASN</span>
+          </button>
+          <button type="button" class="nav-link" data-page="laporan" onclick="navigateTo('laporan')">
+            <span class="material-symbols-outlined">bar_chart</span><span>Laporan</span>
+          </button>
+          <p class="menu-label menu-label-admin" id="menuLabelAdmin">Pengaturan</p>
+          <button type="button" class="nav-link admin-only" data-page="master-data" onclick="navigateTo('master-data')">
+            <span class="material-symbols-outlined">database</span><span>Master Data</span>
+          </button>
+          <button type="button" class="nav-link admin-only" data-page="pengguna" onclick="navigateTo('pengguna')">
+            <span class="material-symbols-outlined">shield_person</span><span>Pengguna &amp; Akses</span>
+          </button>
+        </nav>
+      </div>
+      <div class="sidebar-bottom">
+        <div class="user-chip">
+          <div class="user-avatar" id="userAvatar">?</div>
+          <div class="user-info">
+            <span class="user-name" id="sidebarUserName">-</span>
+            <span class="role-badge" id="sidebarUserRole">-</span>
+          </div>
+        </div>
+        <button class="btn-logout hidden" id="btnInstallApp" onclick="promptInstall()">
+          <span class="material-symbols-outlined">install_mobile</span><span>Pasang Aplikasi</span>
+        </button>
+        <button class="btn-logout" onclick="openChangePin(false)" style="margin-bottom:6px;">
+          <span class="material-symbols-outlined">password</span><span>Ubah PIN</span>
+        </button>
+        <button class="btn-logout" onclick="handleLogout()">
+          <span class="material-symbols-outlined">logout</span><span>Keluar</span>
+        </button>
+      </div>
+    </aside>
+
+    <div class="main-wrap">
+      <header class="topbar">
+        <button class="icon-btn" onclick="toggleSidebar()" title="Sembunyikan sidebar" aria-label="Sembunyikan atau tampilkan sidebar">
+          <span class="material-symbols-outlined">menu_open</span>
+        </button>
+        <div class="topbar-title">
+          <span id="topbarAppName">E-JABATAN</span>
+          <span class="topbar-sep">/</span>
+          <span id="pageTitle" class="topbar-page">Dashboard</span>
+        </div>
+        <div class="topbar-spacer"></div>
+        <span class="sync-dot" id="syncDot" title="Status sinkronisasi data"><span id="syncText">Terbarui</span></span>
+        <div class="topbar-chip">
+          <span class="material-symbols-outlined">calendar_today</span>
+          <span id="taBadge">TA 2026/2027</span>
+        </div>
+      </header>
+
+      <main class="content" id="contentRoot">
+        <!-- Halaman disuntikkan di sini oleh JavaScript.html -->
+        <div class="page-loading-placeholder">Memuat...</div>
+      </main>
+    </div>
+  </div>
+
+  <!-- ======================= HALAMAN LOGIN ======================= -->
+  <div id="loginRoot" class="login-root">
+    <div class="login-card">
+      <div class="login-brand">
+        <span class="material-symbols-outlined login-icon">account_balance</span>
+        <h1>E-JABATAN</h1>
+        <p>Sistem Peta Jabatan dan Proyeksi Kepegawaian ASN</p>
+      </div>
+      <form id="loginForm" onsubmit="handleLogin(event)">
+        <label class="field-label" for="loginEmail">Email</label>
+        <input type="email" id="loginEmail" class="field-input" autocomplete="username" inputmode="email" required>
+
+        <label class="field-label" for="loginPassword">PIN (6 digit)</label>
+        <div class="password-wrap">
+          <input type="password" id="loginPassword" class="field-input" autocomplete="current-password" inputmode="numeric" maxlength="6" pattern="\d{6}" required>
+          <button type="button" class="pw-toggle" onclick="togglePasswordVisibility()" aria-label="Tampilkan atau sembunyikan PIN">
+            <span class="material-symbols-outlined" id="pwToggleIcon">visibility</span>
+          </button>
+        </div>
+
+        <div id="loginError" class="login-error hidden"></div>
+
+        <button type="submit" class="btn-primary btn-block" id="loginSubmitBtn">Masuk</button>
+      </form>
+
+      <div id="googleBtnWrap" class="google-wrap hidden">
+        <div class="login-divider"><span>atau</span></div>
+        <div id="googleBtn" class="google-btn-holder" aria-label="Masuk dengan Google"></div>
+        <p class="google-hint">Gunakan akun Google yang emailnya sudah didaftarkan Admin.</p>
+      </div>
+    </div>
+  </div>
+
+  <!-- ======================= MODAL: DAFTAR ASN ======================= -->
+  <div class="modal-overlay hidden" id="modalAsn">
+    <div class="modal-box modal-md">
+      <div class="modal-header">
+        <h3 id="modalAsnTitle">Daftar ASN</h3>
+        <button class="icon-btn" onclick="closeModal('modalAsn')" aria-label="Tutup"><span class="material-symbols-outlined">close</span></button>
+      </div>
+      <div class="modal-body">
+        <input type="text" class="field-input" id="modalAsnSearch" placeholder="Cari NIP atau nama..." oninput="filterModalAsnList()">
+        <div class="table-scroll" style="max-height:360px;margin-top:12px;">
+          <table class="data-table" id="modalAsnTable">
+            <thead><tr><th>NIP</th><th>Nama</th><th>Status</th><th>Jabatan</th></tr></thead>
+            <tbody id="modalAsnBody"></tbody>
+          </table>
+        </div>
+      </div>
+      <div class="modal-footer">
+        <button class="btn-secondary" onclick="closeModal('modalAsn')">Tutup</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ======================= MODAL: ASN TIDAK COCOK PETA JABATAN ======================= -->
+  <div class="modal-overlay hidden" id="modalDiag">
+    <div class="modal-box modal-lg">
+      <div class="modal-header">
+        <h3>ASN yang belum cocok dengan Peta Jabatan</h3>
+        <button class="icon-btn" onclick="closeModal('modalDiag')" aria-label="Tutup"><span class="material-symbols-outlined">close</span></button>
+      </div>
+      <div class="modal-body">
+        <p style="font-size:12.5px;color:var(--on-surface-variant);margin-top:0;">Samakan penulisan Perangkat Daerah, Unit Kerja, dan Jabatan di Data ASN dengan Peta Jabatan, lalu unggah ulang.</p>
+        <div id="modalDiagBody"></div>
+        <div class="table-scroll" style="max-height:50vh;"><table class="data-table"><thead><tr><th>Perangkat Daerah</th><th>Unit Kerja</th><th>Jabatan (di Data ASN)</th><th class="col-num">Jumlah ASN</th></tr></thead><tbody id="modalDiagRows"></tbody></table></div>
+      </div>
+      <div class="modal-footer"><button class="btn-secondary" onclick="closeModal('modalDiag')">Tutup</button></div>
+    </div>
+  </div>
+
+  <!-- ======================= MODAL: UPLOAD EXCEL (generik) ======================= -->
+  <div class="modal-overlay hidden" id="modalUpload">
+    <div class="modal-box modal-sm">
+      <div class="modal-header">
+        <h3 id="modalUploadTitle">Unggah Excel</h3>
+        <button class="icon-btn" onclick="closeModal('modalUpload')" aria-label="Tutup"><span class="material-symbols-outlined">close</span></button>
+      </div>
+      <div class="modal-body">
+        <div class="warning-banner" id="modalUploadWarning">Unggahan akan menimpa seluruh data yang ada.</div>
+        <div id="modalUploadGroupWrap" class="hidden" style="margin-bottom:12px;">
+          <label class="field-label">Pilih Kelompok</label>
+          <select id="modalUploadGroup" class="field-input">
+            <option value="CPNS_PNS">1. CPNS dan PNS</option>
+            <option value="PPPK">2. PPPK Penuh Waktu</option>
+            <option value="PPPK_PW">3. PPPK Paruh Waktu</option>
+          </select>
+          <button type="button" class="btn-ghost btn-sm" style="margin-top:8px;" onclick="downloadAsnTemplateFromModal()">
+            <span class="material-symbols-outlined" style="font-size:16px;">description</span> Unduh Contoh Template Kelompok Ini
+          </button>
+        </div>
+        <div class="dropzone" id="uploadDropzone" onclick="document.getElementById('uploadFileInput').click()">
+          <span class="material-symbols-outlined">cloud_upload</span>
+          <span>Klik untuk pilih berkas Excel (.xlsx)</span>
+          <span class="dropzone-file" id="uploadFileName"></span>
+        </div>
+        <input type="file" id="uploadFileInput" accept=".xlsx" class="hidden" onchange="handleFileSelected(event)">
+        <div class="progress-bar hidden" id="uploadProgress"><div class="progress-fill" id="uploadProgressFill"></div></div>
+        <div class="upload-status" id="uploadStatus"></div>
+      </div>
+      <div class="modal-footer">
+        <button class="btn-secondary" onclick="closeModal('modalUpload')">Batal</button>
+        <button class="btn-primary" id="uploadConfirmBtn" onclick="confirmUpload()">Unggah</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ======================= DRAWER: EDIT PETA JABATAN ======================= -->
+  <div class="modal-overlay hidden" id="drawerEditPeta">
+    <div class="drawer-box">
+      <div class="modal-header">
+        <h3>Edit Peta Jabatan</h3>
+        <button class="icon-btn" onclick="closeModal('drawerEditPeta')" aria-label="Tutup"><span class="material-symbols-outlined">close</span></button>
+      </div>
+      <div class="modal-body" id="drawerEditPetaBody"></div>
+      <div class="modal-footer">
+        <button class="btn-secondary" onclick="closeModal('drawerEditPeta')">Batal</button>
+        <button class="btn-primary" onclick="savePetaFromDrawer()">Simpan Perubahan</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ======================= DRAWER: MASTER DATA FORM ======================= -->
+  <div class="modal-overlay hidden" id="drawerMaster">
+    <div class="drawer-box">
+      <div class="modal-header">
+        <h3 id="drawerMasterTitle">Tambah Data</h3>
+        <button class="icon-btn" onclick="closeModal('drawerMaster')" aria-label="Tutup"><span class="material-symbols-outlined">close</span></button>
+      </div>
+      <div class="modal-body" id="drawerMasterBody"></div>
+      <div class="modal-footer">
+        <button class="btn-secondary" onclick="closeModal('drawerMaster')">Batal</button>
+        <button class="btn-primary" onclick="saveMasterFromDrawer()">Simpan</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ======================= DRAWER: PENGGUNA FORM ======================= -->
+  <div class="modal-overlay hidden" id="drawerUser">
+    <div class="drawer-box">
+      <div class="modal-header">
+        <h3 id="drawerUserTitle">Tambah Pengguna</h3>
+        <button class="icon-btn" onclick="closeModal('drawerUser')" aria-label="Tutup"><span class="material-symbols-outlined">close</span></button>
+      </div>
+      <div class="modal-body" id="drawerUserBody"></div>
+      <div class="modal-footer">
+        <button class="btn-secondary" onclick="closeModal('drawerUser')">Batal</button>
+        <button class="btn-primary" onclick="saveUserFromDrawer()">Simpan</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ======================= MODAL KONFIRMASI HAPUS ======================= -->
+  <div class="modal-overlay hidden" id="modalConfirm">
+    <div class="modal-box modal-xs">
+      <div class="modal-body" style="text-align:center;padding-top:28px;">
+        <span class="material-symbols-outlined" style="font-size:40px;color:var(--danger);">warning</span>
+        <p id="modalConfirmText" style="margin:12px 0 0;">Yakin ingin menghapus data ini?</p>
+      </div>
+      <div class="modal-footer">
+        <button class="btn-secondary" onclick="closeModal('modalConfirm')">Batal</button>
+        <button class="btn-danger" id="modalConfirmBtn">Hapus</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ======================= MODAL: RESET PIN (Admin) ======================= -->
+  <div class="modal-overlay hidden" id="modalResetPin">
+    <div class="modal-box modal-xs">
+      <div class="modal-header"><h3>Reset PIN Pengguna</h3></div>
+      <div class="modal-body">
+        <p style="margin:0 0 8px;font-size:13px;" id="resetPinWho"></p>
+        <label class="field-label" for="resetPinInput">PIN baru (6 digit angka)</label>
+        <input type="password" id="resetPinInput" class="field-input" inputmode="numeric" maxlength="6" autocomplete="new-password">
+        <p style="margin:8px 0 0;font-size:12px;color:var(--on-surface-variant);">Pengguna wajib menggantinya saat masuk berikutnya, dan semua sesinya akan berakhir.</p>
+        <div id="resetPinError" class="login-error hidden" style="margin-top:10px;"></div>
+      </div>
+      <div class="modal-footer">
+        <button class="btn-secondary" onclick="closeModal('modalResetPin')">Batal</button>
+        <button class="btn-primary" id="resetPinBtn" onclick="submitResetPin()">Reset PIN</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ======================= MODAL: UBAH PIN ======================= -->
+  <div class="modal-overlay hidden" id="modalPin">
+    <div class="modal-box modal-xs">
+      <div class="modal-header"><h3>Ubah PIN</h3></div>
+      <div class="modal-body">
+        <p id="pinNotice" class="hidden" style="margin:0 0 12px;font-size:13px;">Anda masih memakai PIN awal. Demi keamanan, ganti PIN sekarang.</p>
+        <label class="field-label" for="pinLama">PIN lama</label>
+        <input type="password" id="pinLama" class="field-input" inputmode="numeric" maxlength="6" autocomplete="current-password">
+        <label class="field-label" for="pinBaru">PIN baru (6 digit angka)</label>
+        <input type="password" id="pinBaru" class="field-input" inputmode="numeric" maxlength="6" autocomplete="new-password">
+        <label class="field-label" for="pinKonfirmasi">Ulangi PIN baru</label>
+        <input type="password" id="pinKonfirmasi" class="field-input" inputmode="numeric" maxlength="6" autocomplete="new-password">
+        <div id="pinError" class="login-error hidden"></div>
+      </div>
+      <div class="modal-footer">
+        <button class="btn-secondary" id="pinCancelBtn" onclick="closeModal('modalPin')">Batal</button>
+        <button class="btn-primary" id="pinSaveBtn" onclick="submitChangePin()">Simpan PIN</button>
+      </div>
+    </div>
+  </div>
+
+  <div class="install-banner hidden" id="installBanner">
+    <img src="./icons/icon-192.png" alt="">
+    <div class="ib-text"><b>Pasang E-JABATAN di HP</b><span id="installBannerText">Buka lebih cepat dari layar utama.</span></div>
+    <button class="btn-primary btn-sm" id="installBannerBtn" onclick="promptInstall()">Pasang</button>
+    <button class="icon-btn icon-btn-sm" aria-label="Tutup" onclick="dismissInstallBanner()"><span class="material-symbols-outlined">close</span></button>
+  </div>
+
+  <script src="./js/config.js"></script>
+  <script src="./js/api.js"></script>
+  <script src="./js/xlsx-io.js"></script>
+  <script src="./js/app.js"></script>
+</body>
+</html>
