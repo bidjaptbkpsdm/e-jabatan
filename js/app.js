@@ -16,7 +16,7 @@ const AppState = {
   currentPage: 'dashboard',
   petaFilters: {}, petaView: [], petaPage: 1, petaPageSize: 25, petaNames: {},
   asnKelompokAktif: 'CPNS_PNS', asnData: null, asnView: [], asnPage: 1, asnPageSize: 25,
-  asnF: { q: '', pd: '', uk: '', jenis: '', eselon: '', tahun: '', bulan: '', rumpun: '', pTahunIni: false, p12: false },
+  asnF: { q: '', jabatan: '', pd: '', uk: '', jenis: '', eselon: '', tahun: '', bulan: '', rumpun: '', pTahunIni: false, p12: false },
   laporanTabAktif: 'klasifikasi', laporanFilters: {},
   masterTipeAktif: 'perangkat-daerah', masterView: [],
   pendingUploadKind: null, pendingUploadFile: null, modalAsnListFull: [], diagnosa: null, resetPinId: null
@@ -307,7 +307,7 @@ async function doLogout(clearCache) {
   SessionStore.clear();
   stopPolling();
   Store.boot = null; Store.ver = null; Store.verAsn = null; Store.asn = {}; Store.asnP = {}; Store.lap = {}; Store.lapP = {};
-  AppState.me = null; AppState.petaFilters = {}; AppState.asnF = { q: '', pd: '', uk: '', jenis: '', eselon: '', tahun: '', bulan: '', rumpun: '', pTahunIni: false, p12: false };
+  AppState.me = null; AppState.petaFilters = {}; AppState.asnF = { q: '', jabatan: '', pd: '', uk: '', jenis: '', eselon: '', tahun: '', bulan: '', rumpun: '', pTahunIni: false, p12: false };
   document.querySelectorAll('.modal-overlay').forEach((m) => m.classList.add('hidden'));
   try { if (window.google && google.accounts && google.accounts.id) google.accounts.id.disableAutoSelect(); } catch (e) { }
   await Idb.clear();                                       // data pengguna tidak tertinggal di perangkat
@@ -733,17 +733,19 @@ function petaJabatanShell() {
       <div class="filter-chips" id="petaChips"></div>
     </div>
 
+    <div class="kpi-grid peta-summary" id="petaSummary" aria-live="polite"></div>
+
     <div class="table-scroll" style="max-height:62vh;">
       <table class="data-table" id="petaTable">
         <thead><tr>
-          <th class="sticky-col-1">Perangkat Daerah</th><th class="sticky-col-2">Unit Kerja</th>
+          <th>Perangkat Daerah</th><th>Unit Kerja</th>
           <th>Jenis Unit Kerja</th><th>Nama Jabatan</th><th>Eselon</th><th>Jenis Jabatan</th>
           <th>Klasifikasi</th><th>Rumpun</th><th>Kelas</th>
           <th class="col-num">Formasi</th>
           <th class="col-num col-calc">CPNS</th><th class="col-num col-calc">PNS</th>
           <th class="col-num col-calc">PPPK</th><th class="col-num col-calc">PPPK PW</th>
           <th class="col-num col-calc">Total ASN</th><th class="col-calc">Selisih</th>
-          ${adm ? '<th class="sticky-col-right">Aksi</th>' : ''}
+          ${adm ? '<th>Aksi</th>' : ''}
         </tr></thead>
         <tbody id="petaBody"></tbody>
       </table>
@@ -793,9 +795,22 @@ function refreshPetaView() {
   const tp = Math.max(1, Math.ceil(AppState.petaView.length / AppState.petaPageSize));
   if (AppState.petaPage > tp) AppState.petaPage = tp;
   $('petaTotalBadge').textContent = 'Total: ' + fmtNum(AppState.petaView.length) + ' Jabatan Terdaftar';
+  renderPetaSummary();
   const dl = $('dlPetaJabatan'); if (dl) dl.innerHTML = petaJabatanOptions();
   renderPetaChips();
   renderPetaTable();
+}
+/** Jumlah PNS / PPPK / PPPK PW dari SELURUH baris yang lolos filter aktif (bukan hanya halaman yang tampil). */
+function renderPetaSummary() {
+  const box = $('petaSummary'); if (!box) return;
+  let cpns = 0, pns = 0, pppk = 0, pw = 0;
+  const rows = AppState.petaView;
+  for (let i = 0; i < rows.length; i++) { const r = rows[i]; cpns += r.JumlahCPNS || 0; pns += r.JumlahPNS || 0; pppk += r.JumlahPPPK || 0; pw += r.JumlahPPPKPW || 0; }
+  const n = fmtNum(rows.length) + ' jabatan';
+  box.innerHTML =
+    '<div class="kpi-card"><div class="kpi-top"><span class="kpi-label">PNS</span><span class="status-pill status-fulfilled">PNS</span></div><div class="kpi-value">' + fmtNum(pns) + '</div><span class="kpi-sub">CPNS: ' + fmtNum(cpns) + ' · ' + n + '</span></div>' +
+    '<div class="kpi-card"><div class="kpi-top"><span class="kpi-label">PPPK</span><span class="status-pill status-pppk">PPPK</span></div><div class="kpi-value">' + fmtNum(pppk) + '</div><span class="kpi-sub">' + n + '</span></div>' +
+    '<div class="kpi-card"><div class="kpi-top"><span class="kpi-label">PPPK Paruh Waktu</span><span class="status-pill status-pppkpw">PPPK PW</span></div><div class="kpi-value">' + fmtNum(pw) + '</div><span class="kpi-sub">' + n + '</span></div>';
 }
 function renderPetaChips() {
   const f = AppState.petaFilters;
@@ -831,8 +846,8 @@ function renderPetaTable() {
     body.innerHTML = pageRows.map((r, n) => {
       const i = start + n;
       return `<tr>
-        <td class="sticky-col-1">${escapeHtml(r.PerangkatDaerah)}</td>
-        <td class="sticky-col-2">${escapeHtml(r.UnitKerja)}</td>
+        <td>${escapeHtml(r.PerangkatDaerah)}</td>
+        <td>${escapeHtml(r.UnitKerja)}</td>
         <td>${escapeHtml(r.JenisUnitKerja)}</td>
         <td>${escapeHtml(r.NamaJabatan)}${r.KunciKembar ? ' <span class="status-pill status-surplus" title="Baris kembar: jumlah ASN dihitung di baris pertama">kembar</span>' : ''}</td>
         <td>${escapeHtml(r.Eselon)}</td><td>${escapeHtml(r.JenisJabatan)}</td><td>${escapeHtml(r.KlasifikasiJabatan)}</td>
@@ -841,7 +856,7 @@ function renderPetaTable() {
         ${cnt(i, 'CPNS', r.JumlahCPNS)}${cnt(i, 'PNS', r.JumlahPNS)}${cnt(i, 'PPPK', r.JumlahPPPK)}${cnt(i, 'PARUH', r.JumlahPPPKPW)}
         <td class="col-num col-calc">${fmtNum(r.TotalASN)}</td>
         <td class="col-calc">${selisihPill(r.SelisihASN)}</td>
-        ${adm ? `<td class="sticky-col-right"><button class="icon-btn icon-btn-sm" title="Edit" aria-label="Edit Peta Jabatan" data-act="peta-edit" data-i="${i}"><span class="material-symbols-outlined">edit</span></button></td>` : ''}
+        ${adm ? `<td><button class="icon-btn icon-btn-sm" title="Edit" aria-label="Edit Peta Jabatan" data-act="peta-edit" data-i="${i}"><span class="material-symbols-outlined">edit</span></button></td>` : ''}
       </tr>`;
     }).join('');
   }
@@ -954,6 +969,8 @@ function dataAsnShell() {
     <div class="filter-shelf">
       <div class="filter-row">
         <input type="text" class="field-input" id="fAsnSearch" placeholder="Cari NIP atau Nama..." oninput="applyAsnFiltersDebounced()">
+        <input type="text" class="field-input" id="fAsnJabatan" list="dlAsnJabatan" placeholder="Filter Nama Jabatan..." aria-label="Filter Nama Jabatan" autocomplete="off" oninput="applyAsnFiltersDebounced()">
+        <datalist id="dlAsnJabatan"></datalist>
         <div class="pill-toggle" id="pillPensiunTahun" role="button" tabindex="0" onclick="togglePensiunPill('tahunIni')">Pensiun Tahun Ini</div>
         <div class="pill-toggle" id="pillPensiun12" role="button" tabindex="0" onclick="togglePensiunPill('bulan12')">Pensiun 12 Bulan</div>
         <div class="pill-toggle" id="pillEselonII" role="button" tabindex="0" onclick="toggleEselonPill('II')">Eselon II</div>
@@ -999,6 +1016,7 @@ function dataAsnShell() {
 function restoreAsnInputs() {
   const f = AppState.asnF;
   $('fAsnSearch').value = f.q;
+  $('fAsnJabatan').value = f.jabatan || '';
   $('fAsnPD').value = f.pd;
   $('fAsnUK').innerHTML = selectOptions(unitKerjaForPD(f.pd), 'NamaUnitKerja', 'NamaUnitKerja', f.uk, 'Unit Kerja');
   $('fAsnJenis').value = f.jenis; $('fAsnEselon').value = f.eselon; $('fAsnTahunPensiun').value = f.tahun;
@@ -1038,7 +1056,7 @@ function toggleEselonPill(e) {
 }
 function readAsnInputs() {
   const f = AppState.asnF;
-  f.q = $('fAsnSearch').value; f.pd = $('fAsnPD').value; f.uk = $('fAsnUK').value; f.jenis = $('fAsnJenis').value;
+  f.q = $('fAsnSearch').value; f.jabatan = $('fAsnJabatan').value; f.pd = $('fAsnPD').value; f.uk = $('fAsnUK').value; f.jenis = $('fAsnJenis').value;
   f.eselon = $('fAsnEselon').value; f.tahun = $('fAsnTahunPensiun').value; f.bulan = $('fAsnBulanPensiun').value; f.rumpun = $('fAsnRumpun').value;
 }
 function applyAsnFilters() {
@@ -1048,7 +1066,7 @@ function applyAsnFilters() {
 }
 const applyAsnFiltersDebounced = debounce(applyAsnFilters, 140);
 function resetAsnFilters() {
-  AppState.asnF = { q: '', pd: '', uk: '', jenis: '', eselon: '', tahun: '', bulan: '', rumpun: '', pTahunIni: false, p12: false };
+  AppState.asnF = { q: '', jabatan: '', pd: '', uk: '', jenis: '', eselon: '', tahun: '', bulan: '', rumpun: '', pTahunIni: false, p12: false };
   restoreAsnInputs(); AppState.asnPage = 1; recomputeAsnView();
 }
 
@@ -1060,16 +1078,28 @@ async function showAsn() {
     const data = await loadAsn(kel);
     if (AppState.asnKelompokAktif !== kel || AppState.currentPage !== 'data-asn') return;
     AppState.asnData = data;
+    fillAsnJabatanList(data);
     recomputeAsnView();
   } catch (e) {
     if (e.code !== 'AUTH' && $('asnBody')) $('asnBody').innerHTML = '<tr><td colspan="21" class="table-empty">' + escapeHtml(e.message) + '</td></tr>';
   }
 }
 
+function fillAsnJabatanList(data) {
+  const dl = $('dlAsnJabatan'); if (!dl) return;
+  if (!data.jabList) {
+    const seen = {}; const col = data.idx.Jabatan;
+    data.rows.forEach((r) => { const v = String(r[col] || '').trim(); if (v) seen[v] = 1; });
+    data.jabList = Object.keys(seen).sort((x, y) => x.localeCompare(y, 'id'));
+  }
+  dl.innerHTML = data.jabList.map((n) => '<option value="' + escapeHtml(n) + '"></option>').join('');
+}
+
 function recomputeAsnView() {
   const d = AppState.asnData; if (!d || !$('asnBody')) return;
   const f = AppState.asnF, I = d.idx;
   const q = f.q.trim().toLowerCase();
+  const jabN = normKey(f.jabatan);
   const now = new Date(), in12 = new Date(now); in12.setMonth(in12.getMonth() + 12);
   const yr = String(now.getFullYear());
   const ym = f.bulan ? (f.bulan.slice(5, 7) + '-' + f.bulan.slice(0, 4)) : '';   // 'yyyy-mm' → 'mm-yyyy'
@@ -1077,6 +1107,7 @@ function recomputeAsnView() {
   for (let i = 0; i < d.rows.length; i++) {
     const r = d.rows[i];
     if (q && d.hay[i].indexOf(q) === -1) continue;
+    if (jabN && normKey(r[I.Jabatan]).indexOf(jabN) === -1) continue;
     if (f.pd && r[I.PerangkatDaerah] !== f.pd) continue;
     if (f.uk && r[I.UnitKerja] !== f.uk) continue;
     if (f.jenis && r[I.JenisJabatan] !== f.jenis) continue;
@@ -1203,11 +1234,13 @@ function applyLowongFilter() {
   const thn = document.getElementById('fLowTahun').value;
   const bln = document.getElementById('fLowBulan').value;
   const pd = document.getElementById('fLowPD').value;
+  const jn = document.getElementById('fLowJenis').value;
   t.view = t.rows.filter(r => {
     const d = parseDdMmYyyyClient(r.tmtPensiun);
     if (thn && (!d || String(d.getFullYear()) !== thn)) return false;
     if (bln && (!d || String(d.getMonth() + 1) !== bln)) return false;
     if (pd && r.perangkatDaerah !== pd) return false;
+    if (jn && r.jenisJabatan !== jn) return false;
     if (q && [r.nip, r.nama, r.jabatan, r.unitKerja, r.perangkatDaerah, r.tmtPensiun].join(' ').toLowerCase().indexOf(q) === -1) return false;
     return true;
   });
@@ -1215,7 +1248,7 @@ function applyLowongFilter() {
 }
 const applyLowongFilterDebounced = debounce(applyLowongFilter, 250);
 function resetLowongFilter() {
-  ['fLowSearch', 'fLowTahun', 'fLowBulan', 'fLowPD'].forEach(id => { document.getElementById(id).value = ''; });
+  ['fLowSearch', 'fLowTahun', 'fLowBulan', 'fLowPD', 'fLowJenis'].forEach(id => { document.getElementById(id).value = ''; });
   applyLowongFilter();
 }
 
@@ -1298,6 +1331,7 @@ async function loadLaporanContent() {
     const akanThisYear = data.rekapAkan && data.rekapAkan[thisYear] ? Object.values(data.rekapAkan[thisYear]).reduce((a, b) => a + b, 0) : 0;
     const years = Array.from(new Set(akan.map(r => { const d = parseDdMmYyyyClient(r.tmtPensiun); return d ? d.getFullYear() : null; }).filter(Boolean))).sort();
     const pds = Array.from(new Set(akan.map(r => r.perangkatDaerah).filter(Boolean))).sort();
+    const jenisList = ['Pengawas', 'Administrator', 'Pimpinan Tinggi Pratama', 'Pimpinan Tinggi Madya'].filter(j => akan.some(r => r.jenisJabatan === j));
     const rekapAkanTotal = {}; Object.keys(data.rekapAkan || {}).sort().forEach(y => { rekapAkanTotal[y] = Object.values(data.rekapAkan[y]).reduce((a, b) => a + b, 0); });
     rtRegister('low-telah', 'Jabatan_Manajerial_Telah_Lowong', [
       { k: 'jabatan', l: 'Jabatan' }, { k: 'jenisJabatan', l: 'Jenis Jabatan' }, { k: 'unitKerja', l: 'Unit Kerja' }, { k: 'perangkatDaerah', l: 'Perangkat Daerah Teratas' },
@@ -1319,6 +1353,7 @@ async function loadLaporanContent() {
           '<select class="field-input" id="fLowTahun" onchange="applyLowongFilter()" aria-label="Tahun TMT Pensiun"><option value="">Semua Tahun TMT Pensiun</option>' + years.map(y => '<option value="' + y + '">' + y + '</option>').join('') + '</select>' +
           '<select class="field-input" id="fLowBulan" onchange="applyLowongFilter()" aria-label="Bulan TMT Pensiun"><option value="">Semua Bulan TMT Pensiun</option>' + BULAN_ID.map((b, i) => '<option value="' + (i + 1) + '">' + b + '</option>').join('') + '</select>' +
           '<select class="field-input" id="fLowPD" onchange="applyLowongFilter()" aria-label="Perangkat Daerah"><option value="">Semua Perangkat Daerah</option>' + pds.map(p => '<option value="' + escapeHtml(p) + '">' + escapeHtml(p) + '</option>').join('') + '</select>' +
+          '<select class="field-input" id="fLowJenis" onchange="applyLowongFilter()" aria-label="Jenis Jabatan"><option value="">Semua Jenis Jabatan</option>' + jenisList.map(j => '<option value="' + escapeHtml(j) + '">' + escapeHtml(j) + '</option>').join('') + '</select>' +
           '<button type="button" class="btn-secondary btn-sm" onclick="resetLowongFilter()">Reset</button>' +
         '</div>' + rtTableHtml('low-akan') +
         '<h3 class="panel-title" style="margin-top:18px;">Rekap Akan Lowong per Tahun berdasarkan Jenis Jabatan Manajerial (5 Tahun)</h3>' + akanLowongChart(data.rekapAkan) + '</div>';
