@@ -2,7 +2,7 @@
    - File aplikasi: stale-while-revalidate (buka instan dari cache, pembaruan diambil di latar belakang)
    - Font & pustaka CDN: cache-first
    - script.google.com (API): TIDAK PERNAH di-cache (data selalu dari server / IndexedDB aplikasi) */
-const VERSI = 'ejabatan-v3.2.0';
+const VERSI = 'ejabatan-v3.3.0';
 const STATIS = ['./', './index.html', './css/style.css', './js/config.js', './js/api.js', './js/xlsx-io.js', './js/app.js',
   './manifest.json', './icons/icon-192.png', './icons/icon-512.png', './icons/apple-touch-icon.png', './icons/favicon.png'];
 

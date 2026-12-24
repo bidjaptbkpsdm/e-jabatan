@@ -67,6 +67,41 @@ function statusBucket(status) {
   if (pppk || paruh) return paruh ? 'PPPK_PW' : 'PPPK';
   return 'PNS';
 }
+// --- Jenis Jabatan: kode internal tetap, NAMA tampil selalu dari Master Data > Jenis Jabatan ---
+const JENIS_KIND_ORDER = ['PELAKSANA', 'FUNGSIONAL', 'PENGAWAS', 'ADMINISTRATOR', 'JPT_PRATAMA', 'JPT_MADYA'];
+const MANAJERIAL_KINDS = ['PENGAWAS', 'ADMINISTRATOR', 'JPT_PRATAMA', 'JPT_MADYA'];
+const JENIS_DEFAULT_NAMA = { PELAKSANA: 'Pelaksana', FUNGSIONAL: 'Fungsional', PENGAWAS: 'Pengawas', ADMINISTRATOR: 'Administrator',
+  JPT_PRATAMA: 'Pimpinan Tinggi Pratama', JPT_MADYA: 'Pimpinan Tinggi Madya' };
+function jenisKind(text) {                                   // sama dengan klasifikasi di server
+  const t = String(text === null || text === undefined ? '' : text).toLowerCase().replace(/\s+/g, ' ').trim().replace(/^jabatan /, '');
+  if (t.indexOf('pimpinan tinggi madya') > -1 || /\bjpt\b.*\bmadya\b/.test(t)) return 'JPT_MADYA';
+  if (t.indexOf('pimpinan tinggi pratama') > -1 || /\bjpt\b.*\bpratama\b/.test(t)) return 'JPT_PRATAMA';
+  if (t.indexOf('administrator') > -1) return 'ADMINISTRATOR';
+  if (t.indexOf('pengawas') > -1) return 'PENGAWAS';
+  if (t.indexOf('fungsional') > -1) return 'FUNGSIONAL';
+  if (t.indexOf('pelaksana') > -1) return 'PELAKSANA';
+  return '';
+}
+let _jn = { src: null, map: null };
+function jenisNames() {
+  const src = R().jenisJabatan;
+  if (_jn.src !== src || !_jn.map) {
+    const m = {};
+    (src || []).forEach((r) => { const k = jenisKind(r.Nama); if (k && !m[k]) m[k] = String(r.Nama).trim(); });
+    JENIS_KIND_ORDER.forEach((k) => { if (!m[k]) m[k] = JENIS_DEFAULT_NAMA[k]; });
+    _jn = { src: src, map: m };
+  }
+  return _jn.map;
+}
+function jenisName(kind) { return jenisNames()[kind]; }
+function normJenis(text) { const k = jenisKind(text); return k ? jenisNames()[k] : String(text === null || text === undefined ? '' : text); }
+function manajerialNames() { return MANAJERIAL_KINDS.map(jenisName); }
+/** Nilai unik Jenis Jabatan pada data, diurutkan menurut urutan jenis baku (lalu abjad). */
+function jenisOptionsFrom(rows) {
+  const set = {}; rows.forEach((r) => { if (r.jenisJabatan) set[r.jenisJabatan] = 1; });
+  const ord = (n) => { const i = JENIS_KIND_ORDER.indexOf(jenisKind(n)); return i === -1 ? 99 : i; };
+  return Object.keys(set).sort((x, y) => ord(x) - ord(y) || x.localeCompare(y, 'id'));
+}
 function parseDdMmYyyyClient(str) {
   if (!str) return null;
   const p = String(str).split('-'); if (p.length !== 3) return null;
@@ -695,13 +730,47 @@ function loadPetaDiagnosa() {
     (d.petaDuplikat ? fmtNum(d.petaDuplikat) + ' baris Peta Jabatan kembar (kombinasi sama); jumlah ASN hanya dihitung di baris pertama. ' : '') +
     '</span>' + (d.tidakCocok ? '<button type="button" class="btn-secondary btn-sm" onclick="openDiagModal()">Lihat detail</button>' : '') + '</div>';
 }
-function openDiagModal() {
-  const d = AppState.diagnosa; if (!d) return;
-  $('modalDiagBody').innerHTML = d.jumlahKombinasi > d.daftar.length
-    ? '<p style="font-size:12.5px;color:var(--on-surface-variant);">Menampilkan ' + d.daftar.length + ' dari ' + fmtNum(d.jumlahKombinasi) + ' kombinasi terbanyak.</p>' : '';
-  $('modalDiagRows').innerHTML = d.daftar.map((r) => '<tr><td>' + escapeHtml(r.perangkatDaerah) + '</td><td>' + escapeHtml(r.unitKerja) + '</td><td>' + escapeHtml(r.jabatan) + '</td><td class="col-num">' + fmtNum(r.jumlah) + '</td></tr>').join('');
-  openModal('modalDiag');
+/** Daftar ASN (per orang) yang kombinasi Perangkat Daerah + Unit Kerja + Jabatan-nya tidak ada di Peta Jabatan. */
+function buildUnmatchedAsn() {
+  const keys = {};
+  ((Store.boot && Store.boot.peta) || []).forEach((p) => { keys[normKey(p.PerangkatDaerah) + '|' + normKey(p.UnitKerja) + '|' + normKey(p.NamaJabatan)] = 1; });
+  const out = [];
+  ASN_GROUPS.forEach((g) => {
+    const d = Store.asn[g]; if (!d) return; const I = d.idx;
+    d.rows.forEach((r) => {
+      if (keys[normKey(r[I.PerangkatDaerah]) + '|' + normKey(r[I.UnitKerja]) + '|' + normKey(r[I.Jabatan])]) return;
+      out.push({ nama: r[I.Nama], nip: r[I.NIP], uk: r[I.UnitKerja], jab: r[I.Jabatan], sp: r[I.StatusPegawai] });
+    });
+  });
+  const cmp = (x, y) => String(x).localeCompare(String(y), 'id');
+  return out.sort((x, y) => cmp(x.uk, y.uk) || cmp(x.jab, y.jab) || cmp(x.nama, y.nama));
 }
+const DIAG_MAX_ROWS = 500;
+async function openDiagModal() {
+  if (!AppState.diagnosa) return;
+  $('modalDiagSearch').value = '';
+  $('modalDiagBody').innerHTML = '<p style="font-size:12.5px;color:var(--on-surface-variant);">Memuat daftar ASN…</p>';
+  $('modalDiagRows').innerHTML = '';
+  openModal('modalDiag');
+  try { await Promise.all(ASN_GROUPS.map(loadAsn)); }
+  catch (e) { if (e.code !== 'AUTH') $('modalDiagBody').innerHTML = '<p style="color:var(--error);">' + escapeHtml(e.message) + '</p>'; return; }
+  AppState.diagList = buildUnmatchedAsn();
+  renderDiagList();
+}
+function renderDiagList() {
+  const all = AppState.diagList || [];
+  const term = ($('modalDiagSearch').value || '').toLowerCase().trim();
+  const list = term ? all.filter((r) => [r.nama, r.nip, r.uk, r.jab, r.sp].join(' ').toLowerCase().indexOf(term) !== -1) : all;
+  const shown = list.slice(0, DIAG_MAX_ROWS);
+  let info;
+  if (!all.length) info = 'Semua ASN sudah cocok dengan Peta Jabatan.';
+  else if (!list.length) info = 'Tidak ada ASN yang cocok dengan pencarian.';
+  else if (term) info = 'Ditemukan ' + fmtNum(list.length) + ' dari ' + fmtNum(all.length) + ' ASN yang belum cocok' + (list.length > shown.length ? ' (menampilkan ' + fmtNum(shown.length) + ' pertama)' : '') + '.';
+  else info = 'Menampilkan ' + fmtNum(shown.length) + ' dari ' + fmtNum(all.length) + ' ASN yang belum cocok' + (list.length > shown.length ? '. Gunakan kolom cari untuk mempersempit' : '') + '.';
+  $('modalDiagBody').innerHTML = '<p style="font-size:12.5px;color:var(--on-surface-variant);margin:0 0 8px;">' + info + '</p>';
+  $('modalDiagRows').innerHTML = shown.map((r) => '<tr><td>' + escapeHtml(r.nama) + '</td><td>' + escapeHtml(r.nip) + '</td><td>' + escapeHtml(r.uk) + '</td><td>' + escapeHtml(r.jab) + '</td><td>' + escapeHtml(r.sp) + '</td></tr>').join('');
+}
+const filterDiagList = debounce(renderDiagList, 120);
 
 function petaJabatanShell() {
   const adm = isAdmin();
@@ -719,15 +788,21 @@ function petaJabatanShell() {
     <div id="petaDiagBanner"></div>
     <div class="filter-shelf">
       <div class="filter-row">
-        <select class="field-input" id="fPetaPD" onchange="onPetaPDChange()">${selectOptions(R().perangkatDaerah, 'Nama', 'Nama', '', 'Perangkat Daerah Teratas')}</select>
-        <select class="field-input" id="fPetaUK" onchange="applyPetaFilters()">${selectOptions([], '', '', '', 'Unit Kerja')}</select>
-        <select class="field-input" id="fPetaJUK" onchange="applyPetaFilters()">${selectOptions(R().jenisUnitKerja, 'Nama', 'Nama', '', 'Jenis Unit Kerja')}</select>
+        <input type="text" class="field-input" id="fPetaPD" list="dlPetaPD" placeholder="Perangkat Daerah Teratas" aria-label="Perangkat Daerah Teratas" title="Ketik untuk mencari, atau pilih dari daftar" autocomplete="off" oninput="onPetaPDInput()">
+        <datalist id="dlPetaPD">${dlOptions(R().perangkatDaerah.map((x) => x.Nama))}</datalist>
+        <input type="text" class="field-input" id="fPetaUK" list="dlPetaUK" placeholder="Unit Kerja" aria-label="Unit Kerja" title="Ketik untuk mencari, atau pilih dari daftar" autocomplete="off" oninput="applyPetaFiltersDebounced()">
+        <datalist id="dlPetaUK"></datalist>
+        <input type="text" class="field-input" id="fPetaJUK" list="dlPetaJUK" placeholder="Jenis Unit Kerja" aria-label="Jenis Unit Kerja" title="Ketik untuk mencari, atau pilih dari daftar" autocomplete="off" oninput="applyPetaFiltersDebounced()">
+        <datalist id="dlPetaJUK">${dlOptions(R().jenisUnitKerja.map((x) => x.Nama))}</datalist>
         <input type="text" class="field-input" id="fPetaNama" list="dlPetaJabatan" placeholder="Cari / pilih Nama Jabatan..." aria-label="Cari atau pilih Nama Jabatan" autocomplete="off" oninput="applyPetaFiltersDebounced()">
         <datalist id="dlPetaJabatan">${petaJabatanOptions()}</datalist>
         <select class="field-input" id="fPetaEselon" onchange="applyPetaFilters()">${selectOptions(['I', 'II', 'III', 'IV', 'V'].map((x) => ({ v: x })), 'v', 'v', '', 'Eselon')}</select>
-        <select class="field-input" id="fPetaJenis" onchange="applyPetaFilters()">${selectOptions(R().jenisJabatan, 'Nama', 'Nama', '', 'Jenis Jabatan')}</select>
-        <select class="field-input" id="fPetaKlas" onchange="applyPetaFilters()">${selectOptions(R().klasifikasi, 'Nama', 'Nama', '', 'Klasifikasi')}</select>
-        <select class="field-input" id="fPetaRumpun" onchange="applyPetaFilters()">${selectOptions(R().rumpun, 'Nama', 'Nama', '', 'Rumpun Jabatan')}</select>
+        <input type="text" class="field-input" id="fPetaJenis" list="dlPetaJenis" placeholder="Jenis Jabatan" aria-label="Jenis Jabatan" title="Ketik untuk mencari, atau pilih dari daftar" autocomplete="off" oninput="applyPetaFiltersDebounced()">
+        <datalist id="dlPetaJenis">${dlOptions(R().jenisJabatan.map((x) => x.Nama))}</datalist>
+        <input type="text" class="field-input" id="fPetaKlas" list="dlPetaKlas" placeholder="Klasifikasi" aria-label="Klasifikasi" title="Ketik untuk mencari, atau pilih dari daftar" autocomplete="off" oninput="applyPetaFiltersDebounced()">
+        <datalist id="dlPetaKlas">${dlOptions(R().klasifikasi.map((x) => x.Nama))}</datalist>
+        <input type="text" class="field-input" id="fPetaRumpun" list="dlPetaRumpun" placeholder="Rumpun Jabatan" aria-label="Rumpun Jabatan" title="Ketik untuk mencari, atau pilih dari daftar" autocomplete="off" oninput="applyPetaFiltersDebounced()">
+        <datalist id="dlPetaRumpun">${dlOptions(R().rumpun.map((x) => x.Nama))}</datalist>
         <button class="btn-secondary btn-sm" onclick="resetPetaFilters()">Reset</button>
       </div>
       <div class="filter-chips" id="petaChips"></div>
@@ -763,16 +838,36 @@ function petaJabatanShell() {
 const PETA_FIELD_INPUT = { PerangkatDaerah: 'fPetaPD', UnitKerja: 'fPetaUK', JenisUnitKerja: 'fPetaJUK', NamaJabatan: 'fPetaNama',
   Eselon: 'fPetaEselon', JenisJabatan: 'fPetaJenis', KlasifikasiJabatan: 'fPetaKlas', RumpunJabatan: 'fPetaRumpun' };
 
+function dlOptions(names) {
+  const seen = {}; const out = [];
+  names.forEach((n) => { const v = String(n || '').trim(); if (v && !seen[v]) { seen[v] = 1; out.push(v); } });
+  return out.sort((x, y) => x.localeCompare(y, 'id')).map((v) => '<option value="' + escapeHtml(v) + '"></option>').join('');
+}
+
+/** Filter teks: bila teks PERSIS sama dengan salah satu pilihan daftar → cocok persis; selain itu → mengandung teks (tanpa peduli huruf besar/kecil). */
+const PETA_TEXT_SOURCES = {
+  PerangkatDaerah: () => R().perangkatDaerah.map((x) => x.Nama), UnitKerja: () => R().unitKerja.map((x) => x.NamaUnitKerja),
+  JenisUnitKerja: () => R().jenisUnitKerja.map((x) => x.Nama), JenisJabatan: () => R().jenisJabatan.map((x) => x.Nama),
+  KlasifikasiJabatan: () => R().klasifikasi.map((x) => x.Nama), RumpunJabatan: () => R().rumpun.map((x) => x.Nama)
+};
+function petaTextMatcher(field, value) {
+  const q = normKey(value); if (!q) return null;
+  const exact = PETA_TEXT_SOURCES[field]().some((n) => normKey(n) === q);
+  return exact ? (v) => normKey(v) === q : (v) => normKey(v).indexOf(q) !== -1;
+}
+/** Saran Unit Kerja mengikuti isian Perangkat Daerah (persis atau sebagian). */
+function refreshPetaUkList() {
+  const m = petaTextMatcher('PerangkatDaerah', $('fPetaPD').value);
+  $('dlPetaUK').innerHTML = dlOptions(R().unitKerja.filter((u) => !m || m(u.PerangkatDaerah)).map((u) => u.NamaUnitKerja));
+}
+
 function restorePetaInputs() {
   const f = AppState.petaFilters;
-  $('fPetaUK').innerHTML = selectOptions(unitKerjaForPD(f.PerangkatDaerah || ''), 'NamaUnitKerja', 'NamaUnitKerja', '', 'Unit Kerja');
   Object.keys(PETA_FIELD_INPUT).forEach((k) => { $(PETA_FIELD_INPUT[k]).value = f[k] || ''; });
+  refreshPetaUkList();
 }
-function onPetaPDChange() {
-  const pd = $('fPetaPD').value;
-  $('fPetaUK').innerHTML = selectOptions(unitKerjaForPD(pd), 'NamaUnitKerja', 'NamaUnitKerja', '', 'Unit Kerja');
-  applyPetaFilters();
-}
+function onPetaPDChange() { refreshPetaUkList(); applyPetaFilters(); }
+const onPetaPDInput = debounce(onPetaPDChange, 140);
 function petaJabatanOptions() {
   const names = {};
   (R().jabatan || []).forEach((x) => { if (x.NamaJabatan) names[x.NamaJabatan] = 1; });
@@ -784,8 +879,11 @@ function filteredPeta() {
   const f = AppState.petaFilters;
   const q = normKey(f.NamaJabatan);
   const keys = Object.keys(f).filter((k) => k !== 'NamaJabatan' && f[k]);
+  const tests = keys.map((k) => PETA_TEXT_SOURCES[k]
+    ? { k: k, fn: petaTextMatcher(k, f[k]) }
+    : { k: k, fn: (v) => String(v) === String(f[k]) });          // Eselon: tetap persis
   return ((Store.boot && Store.boot.peta) || []).filter((r) => {
-    for (let i = 0; i < keys.length; i++) if (String(r[keys[i]]) !== String(f[keys[i]])) return false;
+    for (let i = 0; i < tests.length; i++) if (!tests[i].fn(r[tests[i].k])) return false;
     return !q || normKey(r.NamaJabatan).indexOf(q) !== -1;
   });
 }
@@ -1167,8 +1265,8 @@ async function exportAsn() {
 // ===========================================================================
 const LAPORAN_TABS = [
   { key: 'klasifikasi', label: 'Rekap Klasifikasi Jabatan' },
-  { key: 'pelaksana', label: 'Ketersediaan Jabatan Pelaksana' },
-  { key: 'fungsional', label: 'Ketersediaan Jabatan Fungsional' },
+  { key: 'pelaksana', get label() { return 'Ketersediaan Jabatan ' + jenisName('PELAKSANA'); } },
+  { key: 'fungsional', get label() { return 'Ketersediaan Jabatan ' + jenisName('FUNGSIONAL'); } },
   { key: 'pensiun', label: 'Proyeksi Pensiun' },
   { key: 'lowong-manajerial', label: 'Proyeksi Lowong Manajerial' },
   { key: 'lowong-non-manajerial', label: 'Proyeksi Lowong Non-Manajerial' }
@@ -1247,6 +1345,13 @@ function applyLowongFilter() {
   rtRender('low-akan');
 }
 const applyLowongFilterDebounced = debounce(applyLowongFilter, 250);
+function applyTelahFilter() {
+  const t = RT['low-telah']; if (!t) return;
+  const jn = document.getElementById('fTelahJenis').value;
+  t.view = t.rows.filter(r => !jn || r.jenisJabatan === jn);
+  rtRender('low-telah');
+}
+function resetTelahFilter() { document.getElementById('fTelahJenis').value = ''; applyTelahFilter(); }
 function resetLowongFilter() {
   ['fLowSearch', 'fLowTahun', 'fLowBulan', 'fLowPD', 'fLowJenis'].forEach(id => { document.getElementById(id).value = ''; });
   applyLowongFilter();
@@ -1256,7 +1361,7 @@ function akanLowongChart(rekap) {
   const y0 = new Date().getFullYear();
   const years = [0, 1, 2, 3, 4].map(i => y0 + i);
   if (rekap && rekap[y0 + 5]) years.push(y0 + 5);
-  const jenis = ['Pengawas', 'Administrator', 'Pimpinan Tinggi Pratama', 'Pimpinan Tinggi Madya'];
+  const jenis = manajerialNames();
   return groupedBarChart(years.map(String), jenis.map((jn, i) => ({ name: jn, color: SERIES_COLORS[i], values: years.map(y => ((rekap || {})[y] || {})[jn] || 0) })));
 }
 
@@ -1311,18 +1416,18 @@ async function loadLaporanContent() {
     box.innerHTML = '<div class="panel">' + panelHead('Rekapitulasi Klasifikasi Jabatan per Unit Kerja', 'klas') + rtTableHtml('klas') + '</div>';
     ids.push('klas');
   } else if (tab === 'pelaksana' || tab === 'fungsional') {
-    const label = tab === 'pelaksana' ? 'Pelaksana' : 'Fungsional';
+    const label = tab === 'pelaksana' ? jenisName('PELAKSANA') : jenisName('FUNGSIONAL');
     rtRegister('ket', 'Ketersediaan_Jabatan_' + label, [
       { k: 'perangkatDaerah', l: 'Perangkat Daerah Teratas' }, { k: 'unitKerja', l: 'Unit Kerja' }, { k: 'formasi', l: 'Formasi', t: 'num' },
       { k: 'cpnsPns', l: 'CPNS dan PNS', t: 'num' }, { k: 'pppk', l: 'PPPK', t: 'num' }, { k: 'pppkPw', l: 'PPPK Paruh Waktu', t: 'num' }], data);
-    box.innerHTML = '<div class="panel">' + panelHead('Ketersediaan Pegawai Jabatan ' + label, 'ket') + rtTableHtml('ket') + '</div>';
+    box.innerHTML = '<div class="panel">' + panelHead('Ketersediaan Pegawai Jabatan ' + escapeHtml(label), 'ket') + rtTableHtml('ket') + '</div>';
     ids.push('ket');
   } else if (tab === 'pensiun') {
     rtRegister('pen', 'Proyeksi_Pensiun', [
       { k: 'tahun', l: 'Tahun Terakhir Bekerja', t: 'num' }, { k: 'unitKerja', l: 'Unit Kerja' }, { k: 'perangkatDaerah', l: 'Perangkat Daerah Teratas' },
       { k: 'cpnsPns', l: 'CPNS dan PNS', t: 'num' }, { k: 'pppk', l: 'PPPK', t: 'num' }, { k: 'pppkPw', l: 'PPPK Paruh Waktu', t: 'num' },
-      { k: 'pelaksana', l: 'Pelaksana', t: 'num' }, { k: 'fungsional', l: 'Fungsional', t: 'num' }, { k: 'pengawas', l: 'Pengawas', t: 'num' },
-      { k: 'administrator', l: 'Administrator', t: 'num' }, { k: 'jptPratama', l: 'JPT Pratama', t: 'num' }], data);
+      { k: 'pelaksana', l: jenisName('PELAKSANA'), t: 'num' }, { k: 'fungsional', l: jenisName('FUNGSIONAL'), t: 'num' }, { k: 'pengawas', l: jenisName('PENGAWAS'), t: 'num' },
+      { k: 'administrator', l: jenisName('ADMINISTRATOR'), t: 'num' }, { k: 'jptPratama', l: jenisName('JPT_PRATAMA'), t: 'num' }], data);
     box.innerHTML = '<div class="panel">' + panelHead('Proyeksi Pensiun berdasarkan Tahun Terakhir Bekerja', 'pen') + rtTableHtml('pen') + '</div>';
     ids.push('pen');
   } else if (tab === 'lowong-manajerial') {
@@ -1331,7 +1436,8 @@ async function loadLaporanContent() {
     const akanThisYear = data.rekapAkan && data.rekapAkan[thisYear] ? Object.values(data.rekapAkan[thisYear]).reduce((a, b) => a + b, 0) : 0;
     const years = Array.from(new Set(akan.map(r => { const d = parseDdMmYyyyClient(r.tmtPensiun); return d ? d.getFullYear() : null; }).filter(Boolean))).sort();
     const pds = Array.from(new Set(akan.map(r => r.perangkatDaerah).filter(Boolean))).sort();
-    const jenisList = ['Pengawas', 'Administrator', 'Pimpinan Tinggi Pratama', 'Pimpinan Tinggi Madya'].filter(j => akan.some(r => r.jenisJabatan === j));
+    const jenisList = jenisOptionsFrom(akan);
+    const jenisTelahList = jenisOptionsFrom(telah);
     const rekapAkanTotal = {}; Object.keys(data.rekapAkan || {}).sort().forEach(y => { rekapAkanTotal[y] = Object.values(data.rekapAkan[y]).reduce((a, b) => a + b, 0); });
     rtRegister('low-telah', 'Jabatan_Manajerial_Telah_Lowong', [
       { k: 'jabatan', l: 'Jabatan' }, { k: 'jenisJabatan', l: 'Jenis Jabatan' }, { k: 'unitKerja', l: 'Unit Kerja' }, { k: 'perangkatDaerah', l: 'Perangkat Daerah Teratas' },
@@ -1345,7 +1451,11 @@ async function loadLaporanContent() {
         '<div class="kpi-card"><span class="kpi-label">Akan Lowong ' + thisYear + '</span><div class="kpi-value">' + fmtNum(akanThisYear) + '</div></div>' +
         '<div class="kpi-card"><span class="kpi-label">Akan Lowong 5 Tahun</span><div class="kpi-value">' + fmtNum(akan.length) + '</div></div>' +
       '</div>' +
-      '<div class="panel">' + panelHead('Jabatan Manajerial yang Telah Lowong', 'low-telah') + rtTableHtml('low-telah') +
+      '<div class="panel">' + panelHead('Jabatan Manajerial yang Telah Lowong', 'low-telah') +
+        '<div class="filter-row" style="margin-bottom:12px;">' +
+          '<select class="field-input" id="fTelahJenis" onchange="applyTelahFilter()" aria-label="Jenis Jabatan (Telah Lowong)"><option value="">Semua Jenis Jabatan</option>' + jenisTelahList.map(j => '<option value="' + escapeHtml(j) + '">' + escapeHtml(j) + '</option>').join('') + '</select>' +
+          '<button type="button" class="btn-secondary btn-sm" onclick="resetTelahFilter()">Reset</button>' +
+        '</div>' + rtTableHtml('low-telah') +
         '<h3 class="panel-title" style="margin-top:18px;">Rekap Kekurangan (Lowong) berdasarkan Jenis Jabatan</h3>' + barRows(data.rekapTelah, 'var(--primary)') + '</div>' +
       '<div class="panel">' + panelHead('Jabatan Manajerial yang Akan Lowong (5 Tahun)', 'low-akan') +
         '<div class="filter-row" style="margin-bottom:12px;">' +
@@ -1361,7 +1471,7 @@ async function loadLaporanContent() {
   } else {
     rtRegister('nonman', 'Jabatan_NonManajerial_Telah_Lowong', [{ k: 'jabatan', l: 'Jabatan' }, { k: 'unitKerja', l: 'Unit Kerja' }, { k: 'perangkatDaerah', l: 'Perangkat Daerah Teratas' },
       { k: 'formasi', l: 'Formasi', t: 'num' }, { k: 'terisi', l: 'Terisi', t: 'num' }, { k: 'kurang', l: 'Kurang', t: 'num' }], data.telahLowong || []);
-    box.innerHTML = '<div class="panel">' + panelHead('Jabatan Pelaksana &amp; Fungsional yang Telah Lowong', 'nonman') + rtTableHtml('nonman') + '</div>';
+    box.innerHTML = '<div class="panel">' + panelHead('Jabatan ' + escapeHtml(jenisName('PELAKSANA')) + ' &amp; ' + escapeHtml(jenisName('FUNGSIONAL')) + ' yang Telah Lowong', 'nonman') + rtTableHtml('nonman') + '</div>';
     ids.push('nonman');
   }
   ids.forEach(rtRender);
@@ -1691,12 +1801,12 @@ const TEMPLATE_ASN_ROWS = {
   'PPPK_PW': [['199212052023041001', 'Rina Marlina', 'PPPK Paruh Waktu', 'Perempuan', 'Aktif', '05-12-1992', '-', '-', 'SMA', 'Pelaksana', 'Petugas Kebersihan', '01-04-2023', 'Jabatan Pelaksana', 'Bagian Umum', 'Sekretariat Daerah']]
 };
 async function downloadTemplate(jenis) {
-  try { const n = await Xlsx.download('Template_Peta_Jabatan', TEMPLATE_PETA_HEAD, TEMPLATE_PETA_ROWS); showToast('Berkas "' + n + '" berhasil diunduh.', 'success'); }
+  try { const n = await Xlsx.download('Template_Peta_Jabatan', TEMPLATE_PETA_HEAD, TEMPLATE_PETA_ROWS.map((r) => { const x = r.slice(); x[5] = normJenis(x[5]); return x; })); showToast('Berkas "' + n + '" berhasil diunduh.', 'success'); }
   catch (e) { showToast(e.message, 'error'); }
 }
 async function downloadAsnTemplate(kelompokOverride) {
   const k = kelompokOverride || AppState.asnKelompokAktif;
-  try { const n = await Xlsx.download('Template_Data_ASN_' + k, TEMPLATE_ASN_HEAD, TEMPLATE_ASN_ROWS[k] || TEMPLATE_ASN_ROWS.CPNS_PNS); showToast('Berkas "' + n + '" berhasil diunduh.', 'success'); }
+  try { const n = await Xlsx.download('Template_Data_ASN_' + k, TEMPLATE_ASN_HEAD, (TEMPLATE_ASN_ROWS[k] || TEMPLATE_ASN_ROWS.CPNS_PNS).map((r) => { const x = r.slice(); x[9] = normJenis(x[9]); return x; })); showToast('Berkas "' + n + '" berhasil diunduh.', 'success'); }
   catch (e) { showToast(e.message, 'error'); }
 }
 function downloadAsnTemplateFromModal() { downloadAsnTemplate($('modalUploadGroup').value); }
