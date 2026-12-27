@@ -730,16 +730,95 @@ function loadPetaDiagnosa() {
     (d.petaDuplikat ? fmtNum(d.petaDuplikat) + ' baris Peta Jabatan kembar (kombinasi sama); jumlah ASN hanya dihitung di baris pertama. ' : '') +
     '</span>' + (d.tidakCocok ? '<button type="button" class="btn-secondary btn-sm" onclick="openDiagModal()">Lihat detail</button>' : '') + '</div>';
 }
-/** Daftar ASN (per orang) yang kombinasi Perangkat Daerah + Unit Kerja + Jabatan-nya tidak ada di Peta Jabatan. */
+/** Jarak edit (typo) antar dua teks pendek. */
+function editDistance(x, y) {
+  const m = x.length, n = y.length; if (!m) return n; if (!n) return m;
+  let prev = []; for (let j = 0; j <= n; j++) prev[j] = j;
+  for (let i = 1; i <= m; i++) {
+    const cur = [i];
+    for (let j = 1; j <= n; j++) cur[j] = Math.min(prev[j] + 1, cur[j - 1] + 1, prev[j - 1] + (x.charCodeAt(i - 1) === y.charCodeAt(j - 1) ? 0 : 1));
+    prev = cur;
+  }
+  return prev[n];
+}
+/** Saran penulisan yang mirip dari daftar nama valid: yang mengandung teks, atau beda sedikit huruf. Hanya yang PALING mirip ditampilkan. */
+function saranMirip(vNorm, names) {
+  if (!vNorm || vNorm.length < 3) return [];
+  const res = [];
+  names.slice(0, 600).forEach((nm) => {
+    const nn = normKey(nm); if (!nn || nn === vNorm) return;
+    let skor = -1;
+    if (nn.indexOf(vNorm) > -1 || (nn.length >= 4 && vNorm.indexOf(nn) > -1)) skor = 0;
+    else if (Math.abs(nn.length - vNorm.length) <= 3) { const dist = editDistance(nn, vNorm); if (dist <= Math.max(2, Math.floor(vNorm.length * 0.15))) skor = dist; }
+    if (skor >= 0) res.push({ nm: nm, skor: skor });
+  });
+  if (!res.length) return [];
+  const best = Math.min.apply(null, res.map((x) => x.skor));
+  return res.filter((x) => x.skor === best).sort((p, q) => String(p.nm).localeCompare(String(q.nm), 'id')).slice(0, 2).map((x) => x.nm);
+}
+
+const DIAG_LABEL = { PD: 'Perangkat Daerah', UK: 'Unit Kerja', JAB: 'Jabatan' };
+const DIAG_PILL = { PD: 'status-vacant', UK: 'status-surplus', JAB: 'status-cpns' };
+
+function buildPetaIndex() {
+  const ix = { pd: {}, ukByPd: {}, jabByPdUk: {}, pdsOfUk: {}, ukOfJabInPd: {}, pdsOfJab: {} };
+  const put = (o, k1, k2, v) => { (o[k1] || (o[k1] = {}))[k2] = v; };
+  ((Store.boot && Store.boot.peta) || []).forEach((p) => {
+    const pd = normKey(p.PerangkatDaerah), uk = normKey(p.UnitKerja), jb = normKey(p.NamaJabatan);
+    ix.pd[pd] = p.PerangkatDaerah;
+    put(ix.ukByPd, pd, uk, p.UnitKerja);
+    put(ix.jabByPdUk, pd + '|' + uk, jb, p.NamaJabatan);
+    put(ix.pdsOfUk, uk, pd, p.PerangkatDaerah);
+    put(ix.ukOfJabInPd, pd + '|' + jb, uk, p.UnitKerja);
+    put(ix.pdsOfJab, jb, pd, p.PerangkatDaerah);
+  });
+  return ix;
+}
+
+/**
+ * Menentukan BAGIAN PERTAMA yang tidak cocok (urutan sama dengan pencocokan Peta: Perangkat Daerah → Unit Kerja → Jabatan)
+ * dan menuliskan masalahnya + cara memperbaikinya.
+ */
+function diagnoseAsn(ix, pdRaw, ukRaw, jabRaw) {
+  const pd = normKey(pdRaw), uk = normKey(ukRaw), jb = normKey(jabRaw);
+  const vals = (o) => Object.keys(o || {}).map((k) => o[k]);
+  const sebut = (arr) => arr.slice(0, 3).map((x) => '"' + x + '"').join(', ') + (arr.length > 3 ? ' dan ' + (arr.length - 3) + ' lainnya' : '');
+  const mirip = (v, names) => { const s = saranMirip(v, names); return s.length ? ' Mungkin maksudnya: ' + sebut(s) + '.' : ''; };
+  const P = String(pdRaw || '').trim(), U = String(ukRaw || '').trim(), J = String(jabRaw || '').trim();
+
+  if (!pd || !ix.pd[pd]) {
+    return { kode: 'PD', detail: (!pd ? 'Kolom Perangkat Daerah di Data ASN kosong.' : 'Perangkat Daerah "' + P + '" tidak ada di Peta Jabatan.') +
+      mirip(pd, vals(ix.pd)) + ' Perbaiki penulisan Perangkat Daerah di Data ASN, atau tambahkan Perangkat Daerah ini di Peta Jabatan.' };
+  }
+  if (!uk || !(ix.ukByPd[pd] || {})[uk]) {
+    const lain = vals(ix.pdsOfUk[uk]);
+    if (!uk) return { kode: 'UK', detail: 'Kolom Unit Kerja di Data ASN kosong. Isi Unit Kerja sesuai Peta Jabatan.' };
+    if (lain.length) return { kode: 'UK', detail: 'Unit Kerja "' + U + '" ada di Peta Jabatan, tetapi pada Perangkat Daerah lain: ' + sebut(lain) + '. ASN ini tercatat pada Perangkat Daerah "' + P + '". Periksa kolom Perangkat Daerah atau Unit Kerja di Data ASN.' };
+    return { kode: 'UK', detail: 'Unit Kerja "' + U + '" tidak ada di Peta Jabatan pada Perangkat Daerah "' + P + '".' +
+      mirip(uk, vals(ix.ukByPd[pd])) + ' Perbaiki penulisan Unit Kerja di Data ASN, atau tambahkan Unit Kerja ini di Peta Jabatan.' };
+  }
+  if (!jb) return { kode: 'JAB', detail: 'Kolom Jabatan di Data ASN kosong. Isi Jabatan sesuai Peta Jabatan.' };
+  const sama = vals(ix.ukOfJabInPd[pd + '|' + jb]);
+  if (sama.length) return { kode: 'JAB', detail: 'Jabatan "' + J + '" tidak ada di Unit Kerja "' + U + '", tetapi ada di Unit Kerja lain pada Perangkat Daerah yang sama: ' + sebut(sama) + '. Periksa kolom Unit Kerja atau Jabatan di Data ASN.' };
+  const lainPd = vals(ix.pdsOfJab[jb]);
+  if (lainPd.length) return { kode: 'JAB', detail: 'Jabatan "' + J + '" ada di Peta Jabatan, tetapi hanya pada Perangkat Daerah lain: ' + sebut(lainPd) + '. Periksa kolom Perangkat Daerah, Unit Kerja, atau Jabatan di Data ASN.' };
+  return { kode: 'JAB', detail: 'Jabatan "' + J + '" tidak ada di Peta Jabatan pada Unit Kerja "' + U + '".' +
+    mirip(jb, vals(ix.jabByPdUk[pd + '|' + uk])) + ' Perbaiki penulisan Jabatan di Data ASN, atau tambahkan baris jabatan ini di Peta Jabatan.' };
+}
+
+/** Daftar ASN (per orang) yang kombinasi Perangkat Daerah + Unit Kerja + Jabatan-nya tidak ada di Peta Jabatan, beserta masalahnya. */
 function buildUnmatchedAsn() {
   const keys = {};
   ((Store.boot && Store.boot.peta) || []).forEach((p) => { keys[normKey(p.PerangkatDaerah) + '|' + normKey(p.UnitKerja) + '|' + normKey(p.NamaJabatan)] = 1; });
+  const ix = buildPetaIndex(), memo = {};
   const out = [];
   ASN_GROUPS.forEach((g) => {
     const d = Store.asn[g]; if (!d) return; const I = d.idx;
     d.rows.forEach((r) => {
-      if (keys[normKey(r[I.PerangkatDaerah]) + '|' + normKey(r[I.UnitKerja]) + '|' + normKey(r[I.Jabatan])]) return;
-      out.push({ nama: r[I.Nama], nip: r[I.NIP], uk: r[I.UnitKerja], jab: r[I.Jabatan], sp: r[I.StatusPegawai] });
+      const k = normKey(r[I.PerangkatDaerah]) + '|' + normKey(r[I.UnitKerja]) + '|' + normKey(r[I.Jabatan]);
+      if (keys[k]) return;
+      const dg = memo[k] || (memo[k] = diagnoseAsn(ix, r[I.PerangkatDaerah], r[I.UnitKerja], r[I.Jabatan]));
+      out.push({ nama: r[I.Nama], nip: r[I.NIP], uk: r[I.UnitKerja], jab: r[I.Jabatan], sp: r[I.StatusPegawai], kode: dg.kode, detail: dg.detail });
     });
   });
   const cmp = (x, y) => String(x).localeCompare(String(y), 'id');
@@ -748,7 +827,7 @@ function buildUnmatchedAsn() {
 const DIAG_MAX_ROWS = 500;
 async function openDiagModal() {
   if (!AppState.diagnosa) return;
-  $('modalDiagSearch').value = '';
+  $('modalDiagSearch').value = ''; $('modalDiagFilter').value = '';
   $('modalDiagBody').innerHTML = '<p style="font-size:12.5px;color:var(--on-surface-variant);">Memuat daftar ASN…</p>';
   $('modalDiagRows').innerHTML = '';
   openModal('modalDiag');
@@ -760,15 +839,25 @@ async function openDiagModal() {
 function renderDiagList() {
   const all = AppState.diagList || [];
   const term = ($('modalDiagSearch').value || '').toLowerCase().trim();
-  const list = term ? all.filter((r) => [r.nama, r.nip, r.uk, r.jab, r.sp].join(' ').toLowerCase().indexOf(term) !== -1) : all;
+  const sel = $('modalDiagFilter'), kode = sel.value;
+  const cnt = { PD: 0, UK: 0, JAB: 0 }; all.forEach((r) => { cnt[r.kode]++; });
+  sel.innerHTML = '<option value="">Semua masalah (' + fmtNum(all.length) + ')</option>' +
+    Object.keys(DIAG_LABEL).map((k) => '<option value="' + k + '">' + DIAG_LABEL[k] + ' tidak cocok (' + fmtNum(cnt[k]) + ')</option>').join('');
+  sel.value = kode;
+  const list = all.filter((r) => (!kode || r.kode === kode) &&
+    (!term || [r.nama, r.nip, r.uk, r.jab, r.sp, DIAG_LABEL[r.kode], r.detail].join(' ').toLowerCase().indexOf(term) !== -1));
   const shown = list.slice(0, DIAG_MAX_ROWS);
+  const filtered = !!(term || kode);
   let info;
   if (!all.length) info = 'Semua ASN sudah cocok dengan Peta Jabatan.';
-  else if (!list.length) info = 'Tidak ada ASN yang cocok dengan pencarian.';
-  else if (term) info = 'Ditemukan ' + fmtNum(list.length) + ' dari ' + fmtNum(all.length) + ' ASN yang belum cocok' + (list.length > shown.length ? ' (menampilkan ' + fmtNum(shown.length) + ' pertama)' : '') + '.';
-  else info = 'Menampilkan ' + fmtNum(shown.length) + ' dari ' + fmtNum(all.length) + ' ASN yang belum cocok' + (list.length > shown.length ? '. Gunakan kolom cari untuk mempersempit' : '') + '.';
-  $('modalDiagBody').innerHTML = '<p style="font-size:12.5px;color:var(--on-surface-variant);margin:0 0 8px;">' + info + '</p>';
-  $('modalDiagRows').innerHTML = shown.map((r) => '<tr><td>' + escapeHtml(r.nama) + '</td><td>' + escapeHtml(r.nip) + '</td><td>' + escapeHtml(r.uk) + '</td><td>' + escapeHtml(r.jab) + '</td><td>' + escapeHtml(r.sp) + '</td></tr>').join('');
+  else if (!list.length) info = 'Tidak ada ASN yang sesuai pencarian/filter.';
+  else if (filtered) info = 'Ditemukan ' + fmtNum(list.length) + ' dari ' + fmtNum(all.length) + ' ASN yang belum cocok' + (list.length > shown.length ? ' (menampilkan ' + fmtNum(shown.length) + ' pertama)' : '') + '.';
+  else info = 'Menampilkan ' + fmtNum(shown.length) + ' dari ' + fmtNum(all.length) + ' ASN yang belum cocok' + (list.length > shown.length ? '. Gunakan kolom cari atau filter untuk mempersempit' : '') + '.';
+  const ringkas = all.length ? '<p style="font-size:12.5px;margin:0 0 8px;"><b>Ringkasan masalah:</b> ' +
+    Object.keys(DIAG_LABEL).map((k) => DIAG_LABEL[k] + ' tidak cocok: <b>' + fmtNum(cnt[k]) + '</b>').join(' · ') + '</p>' : '';
+  $('modalDiagBody').innerHTML = ringkas + '<p style="font-size:12.5px;color:var(--on-surface-variant);margin:0 0 8px;">' + info + '</p>';
+  $('modalDiagRows').innerHTML = shown.map((r) => '<tr><td>' + escapeHtml(r.nama) + '</td><td>' + escapeHtml(r.nip) + '</td><td>' + escapeHtml(r.uk) + '</td><td>' + escapeHtml(r.jab) + '</td><td>' + escapeHtml(r.sp) + '</td>' +
+    '<td class="diag-cell"><span class="status-pill ' + DIAG_PILL[r.kode] + '">' + DIAG_LABEL[r.kode] + '</span><div class="diag-detail">' + escapeHtml(r.detail) + '</div></td></tr>').join('');
 }
 const filterDiagList = debounce(renderDiagList, 120);
 

@@ -175,9 +175,12 @@
       </div>
       <div class="modal-body">
         <p style="font-size:12.5px;color:var(--on-surface-variant);margin-top:0;">Samakan penulisan Perangkat Daerah, Unit Kerja, dan Jabatan di Data ASN dengan Peta Jabatan, lalu unggah ulang.</p>
-        <input type="text" class="field-input" id="modalDiagSearch" placeholder="Cari nama, NIP, unit kerja, jabatan, atau status..." oninput="filterDiagList()" style="margin-bottom:10px;">
+        <div class="filter-row" style="margin-bottom:10px;">
+          <input type="text" class="field-input" id="modalDiagSearch" placeholder="Cari nama, NIP, unit kerja, jabatan, status, atau masalah..." oninput="filterDiagList()">
+          <select class="field-input" id="modalDiagFilter" onchange="renderDiagList()" aria-label="Filter jenis masalah"><option value="">Semua masalah</option></select>
+        </div>
         <div id="modalDiagBody"></div>
-        <div class="table-scroll" style="max-height:50vh;"><table class="data-table"><thead><tr><th>Nama</th><th>NIP</th><th>Unit Kerja</th><th>Jabatan (di Data ASN)</th><th>Status Pegawai (di Data ASN)</th></tr></thead><tbody id="modalDiagRows"></tbody></table></div>
+        <div class="table-scroll" style="max-height:50vh;"><table class="data-table"><thead><tr><th>Nama</th><th>NIP</th><th>Unit Kerja</th><th>Jabatan (di Data ASN)</th><th>Status Pegawai (di Data ASN)</th><th>Masalah yang perlu diperbaiki</th></tr></thead><tbody id="modalDiagRows"></tbody></table></div>
       </div>
       <div class="modal-footer"><button class="btn-secondary" onclick="closeModal('modalDiag')">Tutup</button></div>
     </div>
