@@ -868,6 +868,7 @@ function petaJabatanShell() {
       <h2>Peta Jabatan</h2>
       <span class="badge-count" id="petaTotalBadge">Total: 0 Jabatan</span>
       <div class="page-header-actions">
+        <button class="btn-secondary" onclick="openAddPeta()"><span class="material-symbols-outlined">add</span> Tambah Baris</button>
         ${adm ? `<button class="btn-secondary" onclick="openUploadModal('peta')"><span class="material-symbols-outlined">upload_file</span> Unggah Excel</button>
         <button class="btn-secondary" onclick="downloadTemplate('peta-jabatan')"><span class="material-symbols-outlined">description</span> Format Excel</button>` : ''}
         <button class="btn-primary" onclick="exportPeta()"><span class="material-symbols-outlined">download</span> Unduh Excel</button>
@@ -1032,7 +1033,7 @@ function renderPetaTable() {
     const cnt = (i, st, v) => '<td class="col-num col-calc"><button class="btn-ghost btn-sm" data-act="peta-asn" data-i="' + i + '" data-st="' + st + '">' + fmtNum(v) + '</button></td>';
     body.innerHTML = pageRows.map((r, n) => {
       const i = start + n;
-      return `<tr>
+      return `<tr${r.id === AppState.petaHighlight ? ' class="row-new"' : ''}>
         <td>${escapeHtml(r.PerangkatDaerah)}</td>
         <td>${escapeHtml(r.UnitKerja)}</td>
         <td>${escapeHtml(r.JenisUnitKerja)}</td>
@@ -1110,6 +1111,158 @@ async function savePetaFromDrawer() {
     if (e.code !== 'AUTH') showToast(e.message, 'error');
   }
   refreshBoot({ force: true });                                            // hitungan ASN/diagnosa dihitung ulang di server
+}
+
+
+// ---------------------------------------------------------------------------
+// Tambah baris Peta Jabatan (semua peran). Setiap kolom memilih dari Master Data; server memvalidasi ulang.
+// ---------------------------------------------------------------------------
+function masterRow(list, field, val) {
+  const q = normKey(val); if (!q) return null;
+  for (let i = 0; i < list.length; i++) if (normKey(list[i][field]) === q) return list[i];
+  return null;
+}
+/** Perangkat Daerah yang boleh dipilih: Admin semua; Operator hanya miliknya (sesuai hak akses). */
+function addPetaAllowedPD() {
+  const names = R().perangkatDaerah.map((x) => x.Nama);
+  if (isAdmin()) return names;
+  const izin = ((AppState.me && AppState.me.allowedPD) || []).map(normKey);
+  return names.filter((n) => izin.indexOf(normKey(n)) !== -1);
+}
+/** Posisi sisip baris baru (sama dengan aturan server): di bawah baris Unit Kerja yang sama → bila belum ada, di bawah blok Perangkat Daerah → bila belum ada, di akhir. */
+function petaInsertPlan(pd, uk) {
+  const peta = (Store.boot && Store.boot.peta) || [];
+  const npd = normKey(pd), nuk = normKey(uk);
+  let lastUnit = -1, lastPd = -1, n = 0;
+  peta.forEach((r, i) => {
+    if (normKey(r.PerangkatDaerah) !== npd) return;
+    lastPd = i;
+    if (normKey(r.UnitKerja) !== nuk) return;
+    lastUnit = i; n++;
+  });
+  if (lastUnit > -1) return { mode: 'unit', idx: lastUnit + 1, n: n };
+  if (lastPd > -1) return { mode: 'pd', idx: lastPd + 1, n: 0 };
+  return { mode: 'akhir', idx: peta.length, n: 0 };
+}
+
+function openAddPeta() {
+  if (!Store.boot) return;
+  const pds = addPetaAllowedPD();
+  if (!pds.length) { showToast('Anda belum memiliki akses ke Perangkat Daerah mana pun. Hubungi Admin.', 'error'); return; }
+  const eselon = ['-', 'I', 'II', 'III', 'IV', 'V'];
+  R().jabatan.forEach((j) => { const e = String(j.Eselon || '').trim(); if (e && eselon.indexOf(e) === -1) eselon.push(e); });
+  const kelas = {}; ((Store.boot.peta) || []).forEach((r) => { if (r.KelasJabatan) kelas[r.KelasJabatan] = 1; });
+  $('drawerAddPetaBody').innerHTML = `
+    <div id="addPetaError" class="login-error hidden" style="margin-bottom:12px;"></div>
+    <p style="margin:0 0 12px;font-size:12.5px;color:var(--on-surface-variant);">Setiap isian dipilih dari <b>Master Data</b>. Ketik untuk mencari, lalu pilih dari daftar.</p>
+    <label class="field-label" for="addPetaPD">Perangkat Daerah Teratas *</label>
+    <input class="field-input" id="addPetaPD" list="dlAddPD" autocomplete="off" placeholder="Pilih Perangkat Daerah" oninput="onAddPetaPD()">
+    <datalist id="dlAddPD">${dlOptions(pds)}</datalist>
+    <label class="field-label" for="addPetaUK">Unit Kerja *</label>
+    <input class="field-input" id="addPetaUK" list="dlAddUK" autocomplete="off" placeholder="Pilih Unit Kerja" oninput="onAddPetaUK()">
+    <datalist id="dlAddUK"></datalist>
+    <div id="addPetaPos" class="info-banner" style="margin:10px 0 0;"><span class="material-symbols-outlined">low_priority</span><span id="addPetaPosText"></span></div>
+    <label class="field-label" for="addPetaJUK">Jenis Unit Kerja *</label>
+    <select class="field-input" id="addPetaJUK">${selectOptions(R().jenisUnitKerja, 'Nama', 'Nama', '', '— pilih —')}</select>
+    <label class="field-label" for="addPetaNama">Nama Jabatan *</label>
+    <input class="field-input" id="addPetaNama" list="dlAddNama" autocomplete="off" placeholder="Pilih dari Master Jabatan" oninput="onAddPetaNama()">
+    <datalist id="dlAddNama">${dlOptions(R().jabatan.map((x) => x.NamaJabatan))}</datalist>
+    <p id="addPetaHint" style="margin:6px 0 0;font-size:12px;color:var(--on-surface-variant);">Eselon, Jenis Jabatan, Klasifikasi, dan Rumpun terisi otomatis dari Master Jabatan.</p>
+    <label class="field-label" for="addPetaEselon">Eselon</label>
+    <select class="field-input" id="addPetaEselon">${selectOptions(eselon.map((v) => ({ v: v })), 'v', 'v', '', '— tidak diisi —')}</select>
+    <label class="field-label" for="addPetaJenis">Jenis Jabatan *</label>
+    <select class="field-input" id="addPetaJenis">${selectOptions(R().jenisJabatan, 'Nama', 'Nama', '', '— pilih —')}</select>
+    <label class="field-label" for="addPetaKlas">Klasifikasi Jabatan</label>
+    <select class="field-input" id="addPetaKlas">${selectOptions(R().klasifikasi, 'Nama', 'Nama', '', '— tidak diisi —')}</select>
+    <label class="field-label" for="addPetaRumpun">Rumpun Jabatan</label>
+    <select class="field-input" id="addPetaRumpun">${selectOptions(R().rumpun, 'Nama', 'Nama', '', '— tidak diisi —')}</select>
+    <label class="field-label" for="addPetaKelas">Kelas Jabatan</label>
+    <input class="field-input" id="addPetaKelas" list="dlAddKelas" autocomplete="off" maxlength="100" placeholder="Mis. Kelas 9">
+    <datalist id="dlAddKelas">${dlOptions(Object.keys(kelas))}</datalist>
+    <label class="field-label" for="addPetaFormasi">Formasi *</label>
+    <input type="number" min="0" step="1" class="field-input" id="addPetaFormasi" value="1">`;
+  if (pds.length === 1) $('addPetaPD').value = pds[0];
+  refreshAddPetaUK(); updateAddPetaPos();
+  $('addPetaSaveBtn').disabled = false;
+  openModal('drawerAddPeta');
+}
+
+function addPetaUkList() {
+  const pd = masterRow(R().perangkatDaerah, 'Nama', $('addPetaPD').value);
+  return pd ? R().unitKerja.filter((u) => normKey(u.PerangkatDaerah) === normKey(pd.Nama)) : [];
+}
+function refreshAddPetaUK() { $('dlAddUK').innerHTML = dlOptions(addPetaUkList().map((u) => u.NamaUnitKerja)); }
+function onAddPetaPD() {
+  refreshAddPetaUK();
+  if ($('addPetaUK').value && !masterRow(addPetaUkList(), 'NamaUnitKerja', $('addPetaUK').value)) $('addPetaUK').value = '';  // unit lama bukan milik PD baru
+  updateAddPetaPos();
+}
+function onAddPetaUK() {
+  const uk = masterRow(addPetaUkList(), 'NamaUnitKerja', $('addPetaUK').value);
+  if (uk && uk.JenisUnitKerja) { const j = masterRow(R().jenisUnitKerja, 'Nama', uk.JenisUnitKerja); if (j) $('addPetaJUK').value = j.Nama; }
+  updateAddPetaPos();
+}
+function onAddPetaNama() {
+  const jab = masterRow(R().jabatan, 'NamaJabatan', $('addPetaNama').value), hint = $('addPetaHint');
+  if (!jab) { hint.textContent = 'Pilih nama jabatan dari daftar Master Jabatan.'; return; }
+  const set = (id, val, list) => { const m = val ? masterRow(list, 'Nama', val) : null; $(id).value = m ? m.Nama : ''; };
+  set('addPetaJenis', normJenis(jab.JenisJabatan), R().jenisJabatan);
+  set('addPetaKlas', jab.KlasifikasiJabatan, R().klasifikasi);
+  set('addPetaRumpun', jab.RumpunJabatan, R().rumpun);
+  const es = String(jab.Eselon || '').trim(); const opt = [...$('addPetaEselon').options].find((o) => o.value === es); $('addPetaEselon').value = opt ? es : '';
+  const sama = ((Store.boot && Store.boot.peta) || []).find((r) => normKey(r.NamaJabatan) === normKey(jab.NamaJabatan) && r.KelasJabatan);
+  if (sama && !$('addPetaKelas').value) $('addPetaKelas').value = sama.KelasJabatan;
+  hint.textContent = 'Terisi otomatis dari Master Jabatan; boleh diubah dengan pilihan Master Data.';
+}
+function updateAddPetaPos() {
+  const pd = masterRow(R().perangkatDaerah, 'Nama', $('addPetaPD').value), uk = masterRow(addPetaUkList(), 'NamaUnitKerja', $('addPetaUK').value);
+  const el = $('addPetaPosText');
+  if (!pd || !uk) { el.textContent = 'Pilih Perangkat Daerah dan Unit Kerja untuk melihat posisi baris baru.'; return; }
+  const p = petaInsertPlan(pd.Nama, uk.NamaUnitKerja);
+  el.textContent = p.mode === 'unit' ? 'Baris baru ditempatkan otomatis di bawah ' + p.n + ' baris Unit Kerja ini (urutan ke-' + (p.n + 1) + ').'
+    : p.mode === 'pd' ? 'Unit Kerja ini belum punya baris. Baris baru ditempatkan di akhir blok Perangkat Daerah "' + pd.Nama + '".'
+    : 'Perangkat Daerah ini belum punya baris. Baris baru ditempatkan di akhir tabel.';
+}
+
+async function savePetaNew() {
+  const err = $('addPetaError'), btn = $('addPetaSaveBtn');
+  const fail = (m) => { err.textContent = m; err.classList.remove('hidden'); err.scrollIntoView && err.scrollIntoView({ block: 'nearest' }); };
+  err.classList.add('hidden');
+  const pd = masterRow(R().perangkatDaerah, 'Nama', $('addPetaPD').value);
+  if (!pd) return fail('Pilih Perangkat Daerah dari daftar Master Data.');
+  if (addPetaAllowedPD().map(normKey).indexOf(normKey(pd.Nama)) === -1) return fail('Anda tidak berwenang menambah baris pada Perangkat Daerah ini.');
+  const uk = masterRow(addPetaUkList(), 'NamaUnitKerja', $('addPetaUK').value);
+  if (!uk) return fail('Pilih Unit Kerja dari daftar Master Data pada Perangkat Daerah tersebut.');
+  if (!$('addPetaJUK').value) return fail('Jenis Unit Kerja wajib dipilih.');
+  const jab = masterRow(R().jabatan, 'NamaJabatan', $('addPetaNama').value);
+  if (!jab) return fail('Pilih Nama Jabatan dari daftar Master Jabatan.');
+  if (!$('addPetaJenis').value) return fail('Jenis Jabatan wajib dipilih.');
+  const formasiTxt = String($('addPetaFormasi').value).trim(), formasi = Number(formasiTxt);
+  if (formasiTxt === '' || !isFinite(formasi) || formasi < 0 || Math.floor(formasi) !== formasi) return fail('Formasi harus bilangan bulat 0 atau lebih.');
+  const dupe = ((Store.boot && Store.boot.peta) || []).some((r) => normKey(r.PerangkatDaerah) === normKey(pd.Nama) && normKey(r.UnitKerja) === normKey(uk.NamaUnitKerja) && normKey(r.NamaJabatan) === normKey(jab.NamaJabatan));
+  if (dupe) return fail('Baris dengan Perangkat Daerah, Unit Kerja, dan Jabatan yang sama sudah ada. Ubah Formasi pada baris tersebut.');
+
+  btn.disabled = true;
+  try {
+    const d = await api('addPeta', { record: {
+      PerangkatDaerah: pd.Nama, UnitKerja: uk.NamaUnitKerja, JenisUnitKerja: $('addPetaJUK').value, NamaJabatan: jab.NamaJabatan,
+      Eselon: $('addPetaEselon').value, JenisJabatan: $('addPetaJenis').value, KlasifikasiJabatan: $('addPetaKlas').value,
+      RumpunJabatan: $('addPetaRumpun').value, KelasJabatan: $('addPetaKelas').value.trim(), Formasi: formasi } });
+    // Tampilkan segera di posisi yang sama dengan server; hitungan ASN menyusul dari penyegaran di latar belakang
+    const row = Object.assign({}, d.record, { JumlahCPNS: 0, JumlahPNS: 0, JumlahPPPK: 0, JumlahPPPKPW: 0, TotalASN: 0, SelisihASN: -d.record.Formasi, KunciKembar: false });
+    const plan = petaInsertPlan(row.PerangkatDaerah, row.UnitKerja);
+    Store.boot.peta.splice(plan.idx, 0, row); persistBoot();
+    AppState.petaHighlight = row.id;
+    closeModal('drawerAddPeta');
+    refreshPetaView();
+    const at = AppState.petaView.findIndex((r) => r.id === row.id);
+    if (at > -1) { AppState.petaPage = Math.floor(at / AppState.petaPageSize) + 1; renderPetaTable(); showToast('Baris ditambahkan di Unit Kerja "' + row.UnitKerja + '" (urutan ke-' + d.urutan + ').', 'success'); }
+    else showToast('Baris ditambahkan, tetapi tidak tampil karena filter aktif. Klik Reset untuk melihatnya.', 'success');
+    setTimeout(() => { if (AppState.petaHighlight === row.id) { AppState.petaHighlight = null; const el = document.querySelector('tr.row-new'); if (el) el.classList.remove('row-new'); } }, 4000);
+    refreshBoot({ force: true });
+  } catch (e) {
+    if (e.code !== 'AUTH') fail(e.message || 'Gagal menambahkan baris.');
+  } finally { btn.disabled = false; }
 }
 
 function petaExportRows() {

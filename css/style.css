@@ -524,3 +524,8 @@ button.row-link{ background:none; border:none; padding:0; font:inherit; color:va
 /* Pop-up ASN belum cocok: kolom masalah */
 .data-table td.diag-cell{ white-space:normal; min-width:300px; max-width:460px; }
 .diag-detail{ margin-top:5px; font-size:12px; line-height:1.45; color:var(--on-surface-variant); }
+
+
+/* Baris Peta Jabatan yang baru ditambahkan: disorot sebentar */
+.data-table tbody tr.row-new td{ animation:rowNewFlash 3.6s ease-out; }
+@keyframes rowNewFlash{ 0%,45%{ background:#d8f3dc; } 100%{ background:transparent; } }

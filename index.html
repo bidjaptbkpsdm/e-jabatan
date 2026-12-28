@@ -237,6 +237,21 @@
     </div>
   </div>
 
+  <!-- ======================= DRAWER: TAMBAH BARIS PETA JABATAN ======================= -->
+  <div class="modal-overlay hidden" id="drawerAddPeta">
+    <div class="drawer-box">
+      <div class="modal-header">
+        <h3>Tambah Baris Peta Jabatan</h3>
+        <button class="icon-btn" onclick="closeModal('drawerAddPeta')" aria-label="Tutup"><span class="material-symbols-outlined">close</span></button>
+      </div>
+      <div class="modal-body" id="drawerAddPetaBody"></div>
+      <div class="modal-footer">
+        <button class="btn-secondary" onclick="closeModal('drawerAddPeta')">Batal</button>
+        <button class="btn-primary" id="addPetaSaveBtn" onclick="savePetaNew()">Tambahkan Baris</button>
+      </div>
+    </div>
+  </div>
+
   <!-- ======================= DRAWER: MASTER DATA FORM ======================= -->
   <div class="modal-overlay hidden" id="drawerMaster">
     <div class="drawer-box">
