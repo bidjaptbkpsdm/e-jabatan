@@ -910,7 +910,7 @@ function petaJabatanShell() {
           <th class="col-num col-calc">CPNS</th><th class="col-num col-calc">PNS</th>
           <th class="col-num col-calc">PPPK</th><th class="col-num col-calc">PPPK PW</th>
           <th class="col-num col-calc">Total ASN</th><th class="col-calc">Selisih</th>
-          ${adm ? '<th>Aksi</th>' : ''}
+          <th>Aksi</th>
         </tr></thead>
         <tbody id="petaBody"></tbody>
       </table>
@@ -1024,7 +1024,7 @@ function selisihPill(selisih) {
 
 function renderPetaTable() {
   const adm = isAdmin();
-  const cols = adm ? 17 : 16;
+  const cols = 17;
   const start = (AppState.petaPage - 1) * AppState.petaPageSize;
   const pageRows = AppState.petaView.slice(start, start + AppState.petaPageSize);
   const body = $('petaBody');
@@ -1044,7 +1044,7 @@ function renderPetaTable() {
         ${cnt(i, 'CPNS', r.JumlahCPNS)}${cnt(i, 'PNS', r.JumlahPNS)}${cnt(i, 'PPPK', r.JumlahPPPK)}${cnt(i, 'PARUH', r.JumlahPPPKPW)}
         <td class="col-num col-calc">${fmtNum(r.TotalASN)}</td>
         <td class="col-calc">${selisihPill(r.SelisihASN)}</td>
-        ${adm ? `<td><button class="icon-btn icon-btn-sm" title="Edit" aria-label="Edit Peta Jabatan" data-act="peta-edit" data-i="${i}"><span class="material-symbols-outlined">edit</span></button></td>` : ''}
+        <td>${adm ? `<button class="icon-btn icon-btn-sm" title="Edit" aria-label="Edit Peta Jabatan" data-act="peta-edit" data-i="${i}"><span class="material-symbols-outlined">edit</span></button>` : ''}<button class="icon-btn icon-btn-sm" title="Hapus" aria-label="Hapus baris Peta Jabatan" data-act="peta-del" data-i="${i}"><span class="material-symbols-outlined" style="color:var(--error);">delete</span></button></td>
       </tr>`;
     }).join('');
   }
@@ -1062,6 +1062,34 @@ ACTIONS['peta-asn'] = (d) => {
   openAsnModal(STATUS_LABEL[d.st] + ' — ' + r.NamaJabatan, r.PerangkatDaerah, r.UnitKerja, r.NamaJabatan, d.st);
 };
 ACTIONS['peta-edit'] = (d) => { const r = AppState.petaView[+d.i]; if (r) openDrawerEditPeta(r); };
+ACTIONS['peta-del'] = (d) => { const r = AppState.petaView[+d.i]; if (r) confirmDeletePeta(r); };
+
+/** Hapus baris Peta Jabatan (semua peran; Operator hanya pada Perangkat Daerah miliknya — ditegakkan di server). */
+function confirmDeletePeta(row) {
+  const asn = row.TotalASN || 0;
+  $('modalConfirmText').textContent = 'Hapus baris "' + row.NamaJabatan + '" pada Unit Kerja "' + row.UnitKerja + '" (' + row.PerangkatDaerah + ')?' +
+    (asn > 0 ? ' Baris ini memiliki ' + fmtNum(asn) + ' ASN. Data ASN tidak ikut terhapus, tetapi akan menjadi "belum cocok" dengan Peta Jabatan.' : '') +
+    ' Tindakan ini tidak dapat dibatalkan.';
+  $('modalConfirmBtn').onclick = () => { closeModal('modalConfirm'); deletePetaRow(row.id); };
+  openModal('modalConfirm');
+}
+async function deletePetaRow(id) {
+  const list = Store.boot.peta, idx = list.findIndex((r) => r.id === id);
+  if (idx < 0) return;
+  const removed = list[idx];
+  list.splice(idx, 1); persistBoot(); refreshPetaView(); setSync('syncing');      // tampil langsung; server menyusul
+  try {
+    await api('deletePeta', { id: id });
+    showToast('Baris Peta Jabatan dihapus.', 'success');
+  } catch (e) {
+    if (e.code !== 'AUTH') {
+      const sudahTiada = /tidak ditemukan/.test(e.message);                          // dihapus pengguna lain: biarkan hilang
+      if (!sudahTiada && !Store.boot.peta.some((r) => r.id === id)) { Store.boot.peta.splice(Math.min(idx, Store.boot.peta.length), 0, removed); persistBoot(); refreshPetaView(); }
+      showToast(e.message, 'error');
+    }
+  }
+  refreshBoot({ force: true });                                                       // hitungan ASN, selisih, dan diagnosa dihitung ulang
+}
 
 function openDrawerEditPeta(record) {
   $('drawerEditPetaBody').innerHTML = `
@@ -2058,19 +2086,23 @@ function downloadAsnTemplateFromModal() { downloadAsnTemplate($('modalUploadGrou
 // ===========================================================================
 function registerServiceWorker() {
   if (!('serviceWorker' in navigator) || !/^https?:$/.test(location.protocol)) return;
+  let punyaKendali = !!navigator.serviceWorker.controller;         // false = kunjungan pertama (jangan muat ulang saat SW pertama kali mengambil alih)
   window.addEventListener('load', () => {
     navigator.serviceWorker.register('./sw.js').then((reg) => {
-      reg.addEventListener('updatefound', () => {
-        const nw = reg.installing; if (!nw) return;
-        nw.addEventListener('statechange', () => {
-          if (nw.state === 'installed' && navigator.serviceWorker.controller) {
-            showToast('Versi baru aplikasi tersedia.', 'info', { sticky: true, actionText: 'Muat ulang', onAction: () => { nw.postMessage('SKIP_WAITING'); } });
-          }
-        });
-      });
+      // PWA yang dibiarkan terbuka tetap mendapat pembaruan: periksa saat kembali ke aplikasi
+      document.addEventListener('visibilitychange', () => { if (!document.hidden) reg.update().catch(() => { }); });
     }).catch(() => { /* aplikasi tetap berjalan tanpa mode PWA */ });
     let reloaded = false;
-    navigator.serviceWorker.addEventListener('controllerchange', () => { if (!reloaded) { reloaded = true; location.reload(); } });
+    navigator.serviceWorker.addEventListener('controllerchange', () => {
+      if (!punyaKendali) { punyaKendali = true; return; }           // pengambilalihan pertama → tidak ada yang perlu dimuat ulang
+      if (reloaded) return;
+      reloaded = true;
+      const ae = document.activeElement || {};
+      const sibuk = [...document.querySelectorAll('.modal-overlay')].some((m) => !m.classList.contains('hidden')) ||
+        ((ae.tagName === 'INPUT' || ae.tagName === 'SELECT' || ae.tagName === 'TEXTAREA') && String(ae.value || '') !== '');
+      if (sibuk) showToast('Versi baru aplikasi siap dipakai.', 'info', { sticky: true, actionText: 'Muat ulang', onAction: () => location.reload() });
+      else location.reload();                                        // versi baru langsung dipakai
+    });
   });
 }
 
